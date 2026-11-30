@@ -241,6 +241,7 @@
         <div class="gl-onmap-vertical-tools">
             <button id="btnMapToolKeyframe" class="gl-map-tool-btn gl-gold" title="Add View Keyframe at CTI (◆)">◆</button>
             <button id="btnPickFeatureOnMap" class="gl-map-tool-btn" title="Haritada Tıkla &amp; Coğrafi Sınır Seç (Click-to-Select Feature on Map)">🎯</button>
+            <button id="btnToggleRouteDrawMode" class="gl-map-tool-btn" title="Manuel Yol Tarifi / Rota Çiz: Haritaya tıklayarak durak ekle, sürükleyerek düzenle (🛣️)">🛣️</button>
             <button id="btnSnapLayer" class="gl-map-tool-btn" title="Pin / Snap Selected AE Layer to Mapcomp Center">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
                     <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
@@ -263,6 +264,36 @@
             <button id="btnResetNorth" class="gl-map-tool-btn gl-compass-btn" title="Reset North &amp; 3D Tilt (Pitch: 0°, Bearing: 0°)">
                 <span id="compassNeedle" class="compass-arrow">N</span>
             </button>
+        </div>
+
+        <!-- Interactive On-Map Manual Route / Directions Builder HUD -->
+        <div id="manualRouteHud" class="gl-route-hud hidden">
+            <!-- Row 1: Search City / District / POI or Paste Lat,Lon / DMS / Google Maps Link -->
+            <div class="gl-route-hud-search-row">
+                <div class="gl-rh-input-wrap">
+                    <input type="text" id="inpHudRouteStop" autocomplete="off" placeholder="📍 Şehir, ilçe, mekan seç veya Koordinat (41.01, 28.97 / Maps linki) gir..." />
+                    <div id="hudRouteAutocomplete" class="gl-route-autocomplete gl-ac-upward hidden"></div>
+                </div>
+                <button type="button" id="btnHudAddRouteStop" class="gl-rh-add-btn" title="Yazılan konumu veya koordinatı durağa ekle">+ Durak Ekle</button>
+            </div>
+            <!-- Live Compact Stop Chips on HUD -->
+            <div id="hudWaypointsStrip" class="gl-rh-stops-strip hidden"></div>
+            <!-- Row 2: Routing Mode, Distance Summary & Actions -->
+            <div class="gl-route-hud-bottom-row">
+                <div class="gl-route-hud-modes" role="group" aria-label="Rota Tipi">
+                    <button type="button" class="gl-rh-mode active" data-rmode="driving" title="Gerçek Otoyol / Sokak Yol Tarifi (OSRM)">🚗 Yol</button>
+                    <button type="button" class="gl-rh-mode" data-rmode="flight" title="Kavisli Uçuş Rotası (Great-Circle Arc)">✈️ Uçuş</button>
+                    <button type="button" class="gl-rh-mode" data-rmode="direct" title="Serbest Çoklu Çizgi / Düz Hat">✏️ Çizgi</button>
+                </div>
+                <span id="lblManualRouteSummary" class="gl-route-hud-status">Haritaya tıkla veya üstten konum/koordinat ekle</span>
+                <div class="gl-route-hud-actions">
+                    <button type="button" id="btnRouteUndoPoint" class="gl-rh-btn" title="Son eklenen durağı geri al" disabled>↶</button>
+                    <button type="button" id="btnRouteReverse" class="gl-rh-btn" title="Rota yönünü ters çevir (A ↔ B)" disabled>⇄</button>
+                    <button type="button" id="btnRouteClearPoints" class="gl-rh-btn" title="Tüm durakları temizle" disabled>🗑️</button>
+                    <button type="button" id="btnRouteDrawToAE" class="gl-rh-draw-btn" title="Çizilen rotayı After Effects sahnesine aktar" disabled>🎬 AE'ye Çiz</button>
+                    <button type="button" id="btnCloseRouteHud" class="gl-rh-close" title="Manuel rota çizim modundan çık (Esc)">✕</button>
+                </div>
+            </div>
         </div>
 
         <!-- Bottom Quick Bookmarks -->
@@ -660,64 +691,93 @@
         <div id="tab-routes" class="gl-tab-pane">
             <div class="gl-card">
                 <div class="gl-card-title-row">
-                    <h4>Connect Features (OSRM Road &amp; Flight Arcs)</h4>
-                    <span class="gl-tag">Auto-Orient Arrow</span>
+                    <h4>Yol Tarifi, Çoklu Rota &amp; Uçuş Bağlantısı</h4>
+                    <span class="gl-tag">OSRM + Sürükle-Bırak</span>
+                </div>
+
+                <!-- Interactive On-Map Click-to-Route Launcher & Multi-Stop Manager -->
+                <div class="gl-manual-route-box">
+                    <div class="gl-manual-route-head">
+                        <button type="button" id="btnTabStartManualRoute" class="gl-btn-manual-route-toggle">
+                            🛣️ Haritada Tıklayarak Yol Çiz (Çoklu Durak)
+                        </button>
+                        <button type="button" id="btnSwapRouteAB" class="gl-btn-mini-icon" title="Başlangıç ve Varış yönünü değiştir (⇄)">⇄ Yön Çevir</button>
+                    </div>
+                    <div class="gl-manual-stop-adder">
+                        <div class="gl-rh-input-wrap">
+                            <input type="text" id="inpAddManualStopText" autocomplete="off" placeholder="📍 Şehir, ilçe, mekan seç veya Enlem,Boylam / Google Maps linki yapıştır..." />
+                            <div id="tabRouteAutocomplete" class="gl-route-autocomplete hidden"></div>
+                        </div>
+                        <button type="button" id="btnAddManualStopText" class="gl-btn-secondary">+ Durak Ekle</button>
+                    </div>
+                    <div id="manualWaypointsList" class="gl-waypoint-chips">
+                        <span class="gl-wp-empty-hint">💡 İster kutudan <strong>şehir / ilçe / mekan seçin</strong> veya <strong>koordinat (41.01, 28.97)</strong> yapıştırın, ister haritada noktalara tıklayıp sürükleyin.</span>
+                    </div>
                 </div>
 
                 <div class="gl-grid-2">
-                    <div class="gl-field">
-                        <label>Origin (Feature A)</label>
-                        <input type="text" id="routeStartInput" value="İstanbul" />
+                    <div class="gl-field gl-rh-input-wrap">
+                        <label>Başlangıç (A) — Konum veya Koordinat</label>
+                        <input type="text" id="routeStartInput" autocomplete="off" value="İstanbul" placeholder="Şehir, ilçe veya 41.0082, 28.9784" />
+                        <div id="routeStartAutocomplete" class="gl-route-autocomplete hidden"></div>
                     </div>
-                    <div class="gl-field">
-                        <label>Destination (Feature B)</label>
-                        <input type="text" id="routeEndInput" value="Ankara" />
+                    <div class="gl-field gl-rh-input-wrap">
+                        <label>Varış (B) — Konum veya Koordinat</label>
+                        <input type="text" id="routeEndInput" autocomplete="off" value="Ankara" placeholder="Şehir, ilçe veya 39.9255, 32.8663" />
+                        <div id="routeEndAutocomplete" class="gl-route-autocomplete hidden"></div>
                     </div>
                 </div>
 
                 <div class="gl-grid-3">
                     <div class="gl-field">
-                        <label>Routing Engine</label>
+                        <label>Rota Motoru (Tip)</label>
                         <select id="routeModeSelect">
-                            <option value="driving">OSRM Car Highway</option>
-                            <option value="flight">Great-Circle Flight Arc</option>
-                            <option value="direct">Straight Line Connect</option>
+                            <option value="driving">🚗 OSRM Otoyol / Yol Tarifi</option>
+                            <option value="flight">✈️ Kavisli Uçuş Yayı</option>
+                            <option value="direct">✏️ Serbest Çizgi / Düz Hat</option>
                         </select>
                     </div>
                     <div class="gl-field">
-                        <label>Tracker Head Style</label>
+                        <label>Uç Takip İkonu</label>
                         <select id="routeHeadStyleSelect">
-                            <option value="arrow" selected>Dynamic Arrow (➢)</option>
-                            <option value="circle">Circle Marker (●)</option>
+                            <option value="arrow" selected>Dinamik Ok (➢)</option>
+                            <option value="circle">Nokta İşaretçi (●)</option>
                         </select>
                     </div>
                     <div class="gl-field">
-                        <label>Duration (s)</label>
-                        <input type="number" id="routeDurationInput" value="4.0" step="0.5" />
+                        <label>Süre (sn)</label>
+                        <input type="number" id="routeDurationInput" value="4.0" step="0.5" min="0.5" />
                     </div>
                 </div>
 
-                <div class="gl-grid-3">
-                    <div class="gl-field">
-                        <label>Stroke Color</label>
+                <div class="gl-route-options-grid">
+                    <div class="gl-field gl-route-color-field">
+                        <label>Çizgi Rengi</label>
                         <input type="color" id="routeStrokeColor" value="#f43f5e" />
                     </div>
-                    <label class="gl-check-label" style="margin-top:16px;">
+                    <label class="gl-check-label">
                         <input type="checkbox" id="routeDashedCheck" />
-                        <span>Dashed Path</span>
+                        <span>Kesikli Çizgi</span>
                     </label>
-                    <label class="gl-check-label" style="margin-top:16px;">
+                    <label class="gl-check-label">
                         <input type="checkbox" id="routeHeadMarkerCheck" checked />
-                        <span>Tracker On</span>
+                        <span>Ok Takibi</span>
+                    </label>
+                    <label class="gl-check-label" title="Kamera rota ilerlerken güzergahı otomatik takip eder">
+                        <input type="checkbox" id="routeCameraFollowCheck" checked />
+                        <span>Kamera Takibi</span>
+                    </label>
+                    <label class="gl-check-label" title="Başlangıç ve varış duraklarına otomatik konum pini ekler">
+                        <input type="checkbox" id="routeEndpointPinsCheck" checked />
+                        <span>Durak Pinleri</span>
                     </label>
                 </div>
-                <input type="checkbox" id="routeCameraFollowCheck" checked class="hidden" />
 
                 <div id="routeDistanceInfo" class="gl-info-banner hidden"></div>
 
                 <div class="gl-row-btns">
-                    <button id="btnCalcRoutePreview" class="gl-btn-secondary">Preview Path</button>
-                    <button id="btnSendRouteToAE" class="gl-btn-primary-wide">Connect &amp; Draw in Mapcomp</button>
+                    <button id="btnCalcRoutePreview" class="gl-btn-secondary">🔍 Haritada Önizle</button>
+                    <button id="btnSendRouteToAE" class="gl-btn-primary-wide">🎬 Rotayı After Effects'e Çiz</button>
                 </div>
             </div>
 
@@ -963,6 +1023,7 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
                         </div>
                     </div>
                     <div class="gl-copilot-head-right">
+                        <button id="btnToggleCopilotAiKey" class="gl-copilot-action-btn" title="İsteğe Bağlı Ücretsiz Gemini API veya OpenAI Anahtarı Ayarla">🧠 AI: Akıllı NLP</button>
                         <button id="btnClearCopilotChat" class="gl-copilot-action-btn" title="Sohbeti Temizle">Temizle</button>
                         <button id="btnReturnToMapTab" class="gl-copilot-close-prominent" title="Harita Gezginine Geri Dön">
                             <span class="gl-close-icon">←</span>
@@ -971,14 +1032,25 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
                     </div>
                 </div>
 
+                <!-- Optional Gemini / OpenAI API Key Drawer -->
+                <div id="copilotAiKeyDrawer" class="gl-copilot-ai-drawer hidden">
+                    <div class="gl-copilot-ai-drawer-row">
+                        <span class="gl-mt-badge">🧠 Gemini / OpenAI Key:</span>
+                        <input type="password" id="inpCopilotAiKey" class="gl-mt-input" placeholder="AIza... (Ücretsiz Google Gemini) veya sk-... (İsteğe bağlı)" />
+                        <button id="btnSaveCopilotAiKey" class="gl-mt-btn-save">Kaydet</button>
+                        <button id="btnGetFreeGeminiKey" class="gl-mt-btn-link" title="Google AI Studio üzerinden ücretsiz Gemini API anahtarı al">Ücretsiz Al ↗</button>
+                    </div>
+                    <small class="gl-copilot-ai-hint">Anahtar girmezseniz yerleşik ücretsiz Türkçe/İngilizce Harita Komut Derleyicisi çalışır; ücretsiz Gemini anahtarı girerseniz karmaşık metin ve belgesel senaryoları yapay zeka ile çözümlenir.</small>
+                </div>
+
                 <!-- Suggestion Chips -->
                 <div class="gl-copilot-chips-wrap">
                     <div class="gl-copilot-chips-scroll">
-                        <button class="gl-copilot-chip" data-prompt="Hürmüz Boğazı ve Basra Körfezi haber animasyonu oluştur: 0-2s Orta Doğu uydusuyla başla, 2-4s İran'ı ve ABD 5. Filo'yu vurgula, 4-7s Hürmüz Boğazı petrol rotalarını çiz, 7-10s geniş kadraj jeopolitik final yap">Hürmüz Boğazı &amp; İran Haber Senaryosu</button>
-                        <button class="gl-copilot-chip" data-prompt="Türkiye'ye uç, sınırını çiz, sonra Ankara'ya yaklaş ve etiket koy">Türkiye'ye git &amp; sınır çiz, Ankara'ya yaklaş</button>
-                        <button class="gl-copilot-chip" data-prompt="Kompozisyonu 9:16 Reels formatına çevir">9:16 Reels formatı yap</button>
-                        <button class="gl-copilot-chip" data-prompt="İstanbul'a yaklaş ve klasik harita pini ekle">İstanbul'a yaklaş &amp; pin ekle</button>
-                        <button class="gl-copilot-chip" data-prompt="Keyframe'leri sinematik yumuşat (Ease)">Keyframeleri yumuşat (F9)</button>
+                        <button class="gl-copilot-chip" data-prompt="Ankara - İstanbul arası otoyol çizgi animasyonu hazırla">🛣️ Ankara - İstanbul Otoyol Animasyonu</button>
+                        <button class="gl-copilot-chip" data-prompt="İstanbul'dan Londra'ya kavisli uçuş rotası çiz ve iki şehre pin ekle">✈️ İstanbul → Londra Uçuş Rotası</button>
+                        <button class="gl-copilot-chip" data-prompt="Türkiye'ye uç, sınırını çiz, sonra İstanbul'a yaklaş ve sınırını çiz">🗺️ Türkiye → İstanbul Sınır &amp; Yaklaşma</button>
+                        <button class="gl-copilot-chip" data-prompt="0-2s Türkiye genel görünüm, 2-6s Ankara'dan İzmir'e kırmızı otoyol rotası ve kamera takibi, 6-9s İzmir'e yaklaş">🎬 Zamanlı Sahne Senaryosu (0-9s)</button>
+                        <button class="gl-copilot-chip" data-prompt="Hürmüz Boğazı ve Basra Körfezi haber animasyonu oluştur: 0-2s Orta Doğu uydusuyla başla, 2-4s İran'ı ve ABD 5. Filo'yu vurgula, 4-7s Hürmüz Boğazı petrol rotalarını çiz, 7-10s geniş kadraj jeopolitik final yap">📺 Hürmüz &amp; İran Haber Senaryosu</button>
                     </div>
                 </div>
 
@@ -987,8 +1059,11 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
                     <div class="gl-chat-msg gl-chat-bot">
                         <div class="gl-chat-avatar">✦</div>
                         <div class="gl-chat-bubble">
-                            <p><strong>Merhaba!</strong> Ben After Effects harita ve haber animasyonu asistanınızım.</p>
-                            <p>Bana tek bir komut verebilir veya sahne akışlı (0–2s, 2–4s, 4–7s, 7–10s vb.) tam bir haber brifingi yapıştırabilirsiniz. Hepsini timeline üzerinde saniyesine göre keyframe'lere, sınırlara, ticaret rotalarına ve 3D pinlere dönüştürürüm.</p>
+                            <p><strong>Merhaba!</strong> Ben metinden doğrudan After Effects harita animasyonu üreten <strong>GeoCopilot</strong> asistanınızım.</p>
+                            <p>Örnek komutlar:<br/>
+                            • <em>"Ankara - İstanbul arası otoyol çizgi animasyonu hazırla"</em><br/>
+                            • <em>"Gaziantep'ten Halep'e kırmızı kesikli rota çiz ve kamera takip etsin"</em><br/>
+                            • <em>"0-3s Türkiye sınırı, 3-7s İstanbul'dan Atina'ya uçuş rotası, 7-10s Atina'ya yaklaş"</em></p>
                         </div>
                     </div>
                 </div>
@@ -1020,7 +1095,7 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
     <!-- Footer Status Bar -->
     <footer class="gl-status-footer">
         <span id="toastStatusMsg">Hazır — Haritayı kaydırın/yakınlaştırın ve [◆ Keyframe] veya [Finalize] butonuna tıklayın.</span>
-        <span class="gl-footer-right" id="lblFooterVer">v3.0.3</span>
+        <span class="gl-footer-right" id="lblFooterVer">v3.0.4</span>
     </footer>
 
     <!-- ===================================================================
@@ -1340,7 +1415,7 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
                         <div>
                             <h4>GeoMotion Pro</h4>
                             <p class="gl-about-tagline">Adobe After Effects için Açık Kaynak Harita &amp; Hareketli Grafik Motoru</p>
-                            <span class="gl-about-ver-badge">Yüklü Sürüm: <strong id="lblInstalledVer">v3.0.3</strong></span>
+                            <span class="gl-about-ver-badge">Yüklü Sürüm: <strong id="lblInstalledVer">v3.0.4</strong></span>
                         </div>
                     </div>
 

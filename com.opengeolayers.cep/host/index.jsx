@@ -1636,7 +1636,7 @@ var GeoMotionHost = (function () {
                     var myShape = new Shape();
                     var vertices = [];
 
-                    var step = ring.length > 450 ? Math.ceil(ring.length / 450) : 1;
+                    var step = ring.length > 1200 ? Math.ceil(ring.length / 1200) : 1;
                     for (var idx = 0; idx < ring.length; idx += step) {
                         var pt = ring[idx];
                         var xy = latLonToCompXY(pt[1], pt[0], rig.refLat, rig.refLon, rig.refZoom, comp.width, comp.height);
@@ -1664,15 +1664,24 @@ var GeoMotionHost = (function () {
                     }
 
                     if (data.strokeEnabled !== false && parseFloat(data.strokeWidth) > 0) {
+                        var zoomBndStrokeExpr = [
+                            "function getCtrl(){ try { return thisComp.layer('MAP_CAMERA_CONTROLLER'); } catch(e){ return thisComp.layer('GEO_MAPCOMP_CONTROL'); } }",
+                            "var ctrl = getCtrl();",
+                            "var z = Math.max(2.8, ctrl.effect('Mapcomp Zoom')('Slider'));",
+                            "var refZ = ctrl.effect('Reference Zoom')('Slider');",
+                            "value / Math.max(0.001, Math.pow(2, z - refZ));"
+                        ].join("\n");
                         var stroke = groupContents.addProperty("ADBE Vector Graphic - Stroke");
                         stroke.property("Color").setValue(hexToRgb(data.strokeColor || "#f8fafc"));
                         stroke.property("Stroke Width").setValue(parseFloat(data.strokeWidth) || 3.5);
+                        stroke.property("Stroke Width").expression = zoomBndStrokeExpr;
                         stroke.property("Line Cap").setValue(2);
                         stroke.property("Line Join").setValue(2);
                         if (data.dashed) {
                             var dashes = stroke.property("Dashes");
                             var d1 = dashes.addProperty("ADBE Vector Stroke Dash 1");
                             d1.setValue(16);
+                            d1.expression = zoomBndStrokeExpr;
                         }
                     }
                 }
@@ -1745,15 +1754,21 @@ var GeoMotionHost = (function () {
                 var myShape = new Shape();
                 var vertices = [];
 
-                var step = coords.length > 300 ? Math.ceil(coords.length / 300) : 1;
+                var maxRouteVerts = parseInt(data.maxVertices, 10) || 1200;
+                var step = coords.length > maxRouteVerts ? Math.ceil(coords.length / maxRouteVerts) : 1;
+                var lastPushedIdx = -1;
                 for (var i = 0; i < coords.length; i += step) {
                     var c = coords[i];
                     var xy = latLonToCompXY(c[1], c[0], rig.refLat, rig.refLon, rig.refZoom, comp.width, comp.height);
                     vertices.push([xy[0], xy[1]]);
+                    lastPushedIdx = i;
+                }
+                if (lastPushedIdx !== coords.length - 1) {
+                    var lastC2 = coords[coords.length - 1];
+                    var lastXY = latLonToCompXY(lastC2[1], lastC2[0], rig.refLat, rig.refLon, rig.refZoom, comp.width, comp.height);
+                    vertices.push([lastXY[0], lastXY[1]]);
                 }
                 var lastC = coords[coords.length - 1];
-                var lastXY = latLonToCompXY(lastC[1], lastC[0], rig.refLat, rig.refLon, rig.refZoom, comp.width, comp.height);
-                vertices.push([lastXY[0], lastXY[1]]);
 
                 if (data.routeMode === "flight" && vertices.length === 2) {
                     var p0 = vertices[0];
@@ -1777,9 +1792,18 @@ var GeoMotionHost = (function () {
                 myShape.closed = false;
                 pathGroup.property("Path").setValue(myShape);
 
+                var zoomRouteStrokeExpr = [
+                    "function getCtrl(){ try { return thisComp.layer('MAP_CAMERA_CONTROLLER'); } catch(e){ return thisComp.layer('GEO_MAPCOMP_CONTROL'); } }",
+                    "var ctrl = getCtrl();",
+                    "var z = Math.max(2.8, ctrl.effect('Mapcomp Zoom')('Slider'));",
+                    "var refZ = ctrl.effect('Reference Zoom')('Slider');",
+                    "value / Math.max(0.001, Math.pow(2, z - refZ));"
+                ].join("\n");
+
                 var stroke = gContents.addProperty("ADBE Vector Graphic - Stroke");
                 stroke.property("Color").setValue(hexToRgb(data.strokeColor || "#f43f5e"));
                 stroke.property("Stroke Width").setValue(parseFloat(data.strokeWidth) || 6.0);
+                stroke.property("Stroke Width").expression = zoomRouteStrokeExpr;
                 stroke.property("Line Cap").setValue(2);
                 stroke.property("Line Join").setValue(2);
 
@@ -1787,22 +1811,37 @@ var GeoMotionHost = (function () {
                     var dashes = stroke.property("Dashes");
                     var dashProp = dashes.addProperty("ADBE Vector Stroke Dash 1");
                     dashProp.setValue(18);
+                    dashProp.expression = zoomRouteStrokeExpr;
                 }
 
+                var shouldAnimateTrim = (data.animateTrim !== false);
                 var trim = contents.addProperty("ADBE Vector Filter - Trim");
                 var endProp = trim.property("End");
                 var startTime = comp.time;
                 var duration = parseFloat(data.duration) || 4.0;
-                endProp.setValueAtTime(startTime, 0);
-                endProp.setValueAtTime(startTime + duration, 100);
-                applyEasyEase(endProp);
+                if (shouldAnimateTrim) {
+                    endProp.setValueAtTime(startTime, 0);
+                    endProp.setValueAtTime(startTime + duration, 100);
+                    applyEasyEase(endProp);
+                } else {
+                    trim.property("Start").setValue(0);
+                    endProp.setValue(100);
+                }
 
-                if (data.addHeadMarker !== false) {
+                if (shouldAnimateTrim && data.addHeadMarker !== false) {
                     var headLayer = comp.layers.addShape();
                     var headStyle = data.headStyle || "arrow";
                     headLayer.name = "ROUTE_TRACKER_" + (data.routeName || "Tracker");
                     headLayer.comment = "Tracker Pin / Dynamic Arrowhead Following Route";
                     attachCoplanarToAnchor(headLayer, rig.anchor, [0, 0, -6], [100, 100, 100]);
+                    headLayer.property("Transform").property("Scale").expression = [
+                        "function getCtrl(){ try { return thisComp.layer('MAP_CAMERA_CONTROLLER'); } catch(e){ return thisComp.layer('GEO_MAPCOMP_CONTROL'); } }",
+                        "var ctrl = getCtrl();",
+                        "var z = Math.max(2.8, ctrl.effect('Mapcomp Zoom')('Slider'));",
+                        "var refZ = ctrl.effect('Reference Zoom')('Slider');",
+                        "var k = 100 / Math.max(0.001, Math.pow(2, z - refZ));",
+                        "[k, k, 100];"
+                    ].join("\n");
 
                     var hGroup = headLayer.property("Contents").addProperty("ADBE Vector Group");
                     if (headStyle === "arrow") {
@@ -1868,6 +1907,38 @@ var GeoMotionHost = (function () {
                     lonP.setValueAtTime(startTime + duration, lastC[0]);
                     applyEasyEase(latP);
                     applyEasyEase(lonP);
+                } else if (data.corridorLat !== undefined && data.corridorLon !== undefined) {
+                    // Only re-center MAP_CAMERA_CONTROLLER if the comp has NO finalized map tiles,
+                    // NO existing camera animation keyframes, AND is currently pointing far away!
+                    var hasBakedTiles = false;
+                    for (var ti = 1; ti <= comp.numLayers; ti++) {
+                        var tNm = comp.layer(ti).name;
+                        if (tNm.indexOf("MAP_TILES_") === 0 || tNm.indexOf("MAPCOMP_ATLAS_") === 0 || tNm.indexOf("atlas_") === 0) {
+                            hasBakedTiles = true;
+                            break;
+                        }
+                    }
+                    var fxC = rig.controller.property("ADBE Effect Parade");
+                    var latSl = fxC.property("Mapcomp Latitude").property(1);
+                    var lonSl = fxC.property("Mapcomp Longitude").property(1);
+                    var zSl = fxC.property("Mapcomp Zoom").property(1);
+                    var hasCamKeys = (latSl.numKeys > 0 || lonSl.numKeys > 0 || zSl.numKeys > 0);
+                    var dLatCam = Math.abs(latSl.value - parseFloat(data.corridorLat));
+                    var dLonCam = Math.abs(lonSl.value - parseFloat(data.corridorLon));
+                    if (!hasBakedTiles && !hasCamKeys && (dLatCam > 8.5 || dLonCam > 11.0)) {
+                        latSl.setValue(parseFloat(data.corridorLat));
+                        lonSl.setValue(parseFloat(data.corridorLon));
+                        if (data.corridorZoom) {
+                            zSl.setValue(Math.min(18.5, Math.max(2.8, parseFloat(data.corridorZoom))));
+                        }
+                    }
+                }
+
+                if (shouldAnimateTrim && data.advancePlayheadToEnd) {
+                    try {
+                        var targetT = Math.min(Math.max(0, comp.duration - (1.0 / (comp.frameRate || 30))), startTime + duration);
+                        if (targetT > startTime) comp.time = targetT;
+                    } catch (eTime) {}
                 }
 
                 app.endUndoGroup();

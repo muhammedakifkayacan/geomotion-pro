@@ -3176,3 +3176,550 @@ body.gl-ui-scale-130 .gl-toolbar-btn {
     display: inline-block;
     flex-shrink: 0;
 }
+
+/* GeoCopilot v2 AI Key Drawer & Follow-Up Action Pills */
+.gl-copilot-ai-drawer {
+    background: #0f172a;
+    border-bottom: 1px solid #293548;
+    padding: 7px 10px;
+}
+.gl-copilot-ai-drawer-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.gl-copilot-ai-hint {
+    display: block;
+    margin-top: 4px;
+    font-size: 9.5px;
+    color: #94a3b8;
+    line-height: 1.35;
+}
+.gl-copilot-action-btn.has-ai-key {
+    border-color: rgba(16, 185, 129, 0.65);
+    color: #6ee7b7;
+    background: rgba(16, 185, 129, 0.14);
+}
+.gl-chat-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(148, 163, 184, 0.15);
+}
+.gl-chat-qa-btn {
+    background: rgba(56, 189, 248, 0.12);
+    color: #bae6fd;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 10px;
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+.gl-chat-qa-btn:hover {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #fff;
+}
+
+/* ==========================================================================
+   INTERACTIVE ON-MAP MANUAL ROUTE / DIRECTIONS BUILDER UX
+   ========================================================================== */
+#leafletMap.route-draw-cursor,
+#leafletMap.route-draw-cursor .leaflet-grab,
+#leafletMap.route-draw-cursor .leaflet-interactive {
+    cursor: crosshair !important;
+}
+
+.gl-map-tool-btn.route-mode-active {
+    background: rgba(244, 63, 94, 0.28) !important;
+    border-color: #fb7185 !important;
+    color: #fff !important;
+    box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.35);
+}
+
+.gl-route-hud {
+    position: absolute;
+    bottom: 26px;
+    left: 8px;
+    right: 38px;
+    z-index: 640;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 6px 8px;
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(251, 113, 133, 0.5);
+    border-radius: 9px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+    pointer-events: auto;
+}
+
+.gl-route-hud-search-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+}
+
+.gl-rh-input-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.gl-route-hud-search-row input {
+    width: 100%;
+    box-sizing: border-box;
+    background: rgba(2, 6, 23, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    border-radius: 6px;
+    color: #f8fafc;
+    font-size: 11px;
+    padding: 5px 8px;
+    outline: none;
+}
+
+.gl-route-hud-search-row input:focus {
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.3);
+}
+
+.gl-rh-add-btn {
+    background: #0284c7;
+    border: 1px solid #38bdf8;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.gl-rh-add-btn:hover {
+    background: #0369a1;
+}
+
+.gl-rh-stops-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+}
+
+.gl-route-hud-bottom-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+/* Live Place / District / Coordinate Autocomplete Dropdown */
+.gl-route-autocomplete {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 3px);
+    z-index: 950;
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 7px;
+    max-height: 165px;
+    overflow-y: auto;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
+}
+
+.gl-route-autocomplete.gl-ac-upward {
+    top: auto;
+    bottom: calc(100% + 4px);
+}
+
+.gl-route-ac-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    font-size: 10.5px;
+    color: #e2e8f0;
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.gl-route-ac-item:last-child {
+    border-bottom: none;
+}
+
+.gl-route-ac-item:hover,
+.gl-route-ac-item.active {
+    background: rgba(2, 132, 199, 0.28);
+}
+
+.gl-route-ac-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.gl-route-ac-title {
+    font-weight: 700;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gl-route-ac-sub {
+    font-size: 9.5px;
+    color: #94a3b8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gl-route-ac-badge {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.gl-route-ac-badge.is-coord {
+    background: rgba(16, 185, 129, 0.18);
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.4);
+}
+
+.gl-route-hud-modes {
+    display: inline-flex;
+    background: rgba(2, 6, 23, 0.75);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 6px;
+    padding: 1px;
+    gap: 2px;
+}
+
+.gl-rh-mode {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+}
+
+.gl-rh-mode:hover {
+    color: #f8fafc;
+}
+
+.gl-rh-mode.active {
+    background: #e11d48;
+    color: #ffffff;
+}
+
+.gl-route-hud-status {
+    flex: 1 1 120px;
+    min-width: 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #f1f5f9;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 4px;
+}
+
+.gl-route-hud-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
+.gl-rh-btn {
+    background: rgba(30, 41, 59, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: #e2e8f0;
+    border-radius: 5px;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    cursor: pointer;
+    line-height: 1.2;
+}
+
+.gl-rh-btn:hover:not(:disabled) {
+    background: #334155;
+    border-color: #94a3b8;
+}
+
+.gl-rh-btn:disabled,
+.gl-rh-draw-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.gl-rh-draw-btn {
+    background: linear-gradient(135deg, #e11d48, #f43f5e);
+    border: 1px solid #fb7185;
+    color: #ffffff;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(225, 29, 72, 0.4);
+}
+
+.gl-rh-draw-btn:hover:not(:disabled) {
+    filter: brightness(1.1);
+}
+
+.gl-rh-close {
+    background: transparent;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #94a3b8;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    cursor: pointer;
+}
+
+.gl-rh-close:hover {
+    background: rgba(239, 68, 68, 0.2);
+    color: #fecaca;
+    border-color: #ef4444;
+}
+
+/* Draggable Numbered Waypoint Markers on Leaflet Map */
+.gl-wp-div-icon {
+    background: transparent !important;
+    border: none !important;
+}
+
+.gl-wp-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #ffffff;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+    cursor: grab !important;
+    user-select: none;
+    transition: transform 0.12s ease;
+}
+
+.gl-wp-badge:hover {
+    transform: scale(1.16);
+}
+
+.gl-wp-badge.wp-start {
+    background: #10b981;
+}
+
+.gl-wp-badge.wp-mid {
+    background: #0284c7;
+}
+
+.gl-wp-badge.wp-end {
+    background: #e11d48;
+}
+
+/* Route Tab Manual Multi-Stop Box */
+.gl-manual-route-box {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    border-radius: 8px;
+    padding: 8px;
+    margin-bottom: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.gl-manual-route-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.gl-btn-manual-route-toggle {
+    flex: 1;
+    background: rgba(244, 63, 94, 0.14);
+    border: 1px solid rgba(251, 113, 133, 0.45);
+    color: #ffe4e6;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+}
+
+.gl-btn-manual-route-toggle:hover {
+    background: rgba(244, 63, 94, 0.25);
+    border-color: #fb7185;
+}
+
+.gl-btn-manual-route-toggle.active {
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    border-color: #fda4af;
+    color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.25);
+}
+
+.gl-btn-mini-icon {
+    background: #1e293b;
+    border: 1px solid #334155;
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.gl-btn-mini-icon:hover {
+    background: #334155;
+    color: #ffffff;
+}
+
+.gl-manual-stop-adder {
+    display: flex;
+    gap: 5px;
+}
+
+.gl-manual-stop-adder input {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    padding: 5px 8px;
+}
+
+.gl-manual-stop-adder button {
+    padding: 5px 10px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.gl-waypoint-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
+}
+
+.gl-wp-empty-hint {
+    font-size: 10.5px;
+    color: #94a3b8;
+    line-height: 1.35;
+}
+
+.gl-wp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 2px 7px 2px 4px;
+    font-size: 10.5px;
+    color: #e2e8f0;
+    cursor: pointer;
+    transition: border-color 0.12s ease;
+}
+
+.gl-wp-chip:hover {
+    border-color: #38bdf8;
+}
+
+.gl-wp-chip-num {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 800;
+    color: #fff;
+    background: #0284c7;
+}
+
+.gl-wp-chip.is-start .gl-wp-chip-num {
+    background: #10b981;
+}
+
+.gl-wp-chip.is-end .gl-wp-chip-num {
+    background: #e11d48;
+}
+
+.gl-wp-chip-del {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 10px;
+    cursor: pointer;
+    padding: 0 1px;
+    line-height: 1;
+}
+
+.gl-wp-chip-del:hover {
+    color: #f87171;
+}
+
+.gl-wp-arrow {
+    color: #64748b;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.gl-route-options-grid {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 6px 0 8px;
+}
+
+.gl-route-color-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 !important;
+}
+
+.gl-route-color-field label {
+    margin: 0 !important;
+    white-space: nowrap;
+}

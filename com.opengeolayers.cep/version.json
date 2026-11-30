@@ -1,10 +1,10 @@
 {
-  "version": "3.0.3",
+  "version": "3.0.4",
   "name": "GeoMotion Pro",
-  "releaseDate": "2026-11-26",
+  "releaseDate": "2026-11-30",
   "minAEVersion": "13.0",
   "githubRepo": "muhammedakifkayacan/geomotion-pro",
-  "changelog": "• Yeni Formata Çoğalt (Dikey <-> Yatay / 4K) ve Ölçü Değiştir işlemlerinde kamera, harita karoları, sınırlar, pusula, ölçek çubuğu ve Locator (köşe haritası) katmanlarının kayma sorunu tamamen giderildi.\n• Mevcut projelerdeki eski pin ve etiket katmanlarını silmeden gerçek coğrafi koordinatlarına otomatik geri oturtan akıllı katman onarım sistemi eklendi.\n• After Effects içinden (Cmd+K / Ctrl+K) manuel kompozisyon boyutu değiştirildiğinde otomatik algılama ve merkezleme eklendi.",
+  "changelog": "• Harita Üstü İnteraktif Rota ve Yol Tarifi Oluşturucu (🛣️): Şehir, ilçe, mahalle ve mekan otomatik tamamlama, koordinat/DMS/Google Maps linki yapıştırma ve haritada sürükle-bırak çoklu durak düzenleme eklendi.\n• GeoCopilot v2 Sahne ve Rota Derleyicisi: 81 il + dünya şehirleri yazım hatası toleranslı sözlük, bağlı MapTiler Geocoder entegrasyonu, gerçek OSRM otoyol/uçuş Shape Layer çizimi ve isteğe bağlı Gemini/OpenAI desteği eklendi.\n• Temiz Kara Sınırı ve Ölçek Uyumlu Hassasiyet: İstanbul ve kıyı illerinde deniz kutusu olmadan temiz kara/boğaz sınırı (geoBoundaries ADM1), ölçeğe duyarlı vektör sadeleştirme ve her zoom seviyesinde sabit çizgi kalınlığı sağlandı.",
   "downloads": {
     "mac": "https://github.com/{repo}/releases/latest/download/GeoMotion_Pro_v3.0_macOS_Installer.dmg",
     "win": "https://github.com/{repo}/releases/latest/download/GeoMotion_Pro_v3.0_Windows_Setup.exe",

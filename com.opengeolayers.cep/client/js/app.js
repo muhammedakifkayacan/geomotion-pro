@@ -1518,14 +1518,18 @@
             });
         }
 
-        // Click-to-Select Feature on Map (Reverse Geocode Polygon Picker)
+        // Click-to-Route (Manual Multi-Waypoint Builder) & Click-to-Select Feature on Map
         map.on("click", function (ev) {
+            if (window.__manualRouteMode && typeof window.__addManualRouteWaypoint === "function") {
+                window.__addManualRouteWaypoint(ev.latlng.lat, ev.latlng.lng);
+                return;
+            }
             if (!window.__pickFeatureOnMapMode) return;
             var lat = ev.latlng.lat;
             var lon = ev.latlng.lng;
             var zoomLvl = Math.min(14, Math.max(3, Math.round(map.getZoom())));
             setStatus("🎯 Haritadan bölge seçiliyor (" + lat.toFixed(3) + ", " + lon.toFixed(3) + ")...");
-            var revUrl = "https://nominatim.openstreetmap.org/reverse?format=json&lat=" + lat + "&lon=" + lon + "&polygon_geojson=1&zoom=" + zoomLvl;
+            var revUrl = "https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=" + lat + "&lon=" + lon + "&polygon_geojson=1&zoom=" + zoomLvl;
             fetch(revUrl, { headers: { "Accept-Language": currentLang || "tr" } })
                 .then(function (r) { return r.json(); })
                 .then(function (item) {
@@ -1533,22 +1537,11 @@
                         setStatus("Seçilen noktada idari sınır bulunamadı.", true);
                         return;
                     }
-                    var shortName = item.name || item.display_name.split(",")[0];
-                    var extracted = item.geojson ? extractPathsFromGeoJSON(item.geojson) : { paths: [], closed: true };
-                    var feat = {
-                        id: "pick_" + Date.now(),
-                        name: shortName,
-                        type: extracted.paths.length ? "PICKED POLYGON" : "PICKED POINT",
-                        lat: parseFloat(item.lat || lat),
-                        lon: parseFloat(item.lon || lon),
-                        zoom: map.getZoom(),
-                        geojson: item.geojson || null,
-                        polygons: extracted.paths,
-                        closed: extracted.closed
-                    };
-                    featureCollection.unshift(feat);
-                    selectFeature(feat.id, false);
-                    setStatus("🎯 Haritadan seçildi ve Feature Collection'a eklendi: " + shortName);
+                    resolveNominatimItemToFeature(item, function (feat) {
+                        pushUniqueFeature(feat);
+                        selectFeature(feat.id, false);
+                        setStatus("🎯 Haritadan seçildi ve Feature Collection'a eklendi: " + feat.name);
+                    });
                 })
                 .catch(function (err) {
                     setStatus("Reverse Geocode hatası: " + err.message, true);
@@ -2143,21 +2136,38 @@
         xhr.send();
     }
 
+    function stripTurkishAndDiacritics(raw) {
+        var s = String(raw || "");
+        var trMap = {
+            'İ': 'i', 'I': 'i', 'ı': 'i',
+            'Ş': 's', 'ş': 's',
+            'Ğ': 'g', 'ğ': 'g',
+            'Ü': 'u', 'ü': 'u',
+            'Ö': 'o', 'ö': 'o',
+            'Ç': 'c', 'ç': 'c'
+        };
+        for (var k in trMap) {
+            s = s.split(k).join(trMap[k]);
+        }
+        s = s.toLowerCase();
+        if (typeof s.normalize === "function") {
+            s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        }
+        return s.trim();
+    }
+
     function findCleanCountry(query, db) {
         if (!query || !db) return null;
-        var s = (query + "").toLowerCase().trim();
+        var rawTrim = String(query || "").trim();
         // Never hijack provinces, cities, districts, or "City (Country)" queries as a country!
-        if (/\[(province|city|capital|district|state|point)\]/i.test(s) || /\([^)]+\)/.test(s.replace(/\(temiz kara s[ıi]n[ıi]r[ıi]\)/gi, "")) || s.indexOf(",") !== -1) {
+        if (/\[(province|city|capital|district|state|point)\]/i.test(rawTrim) || /\([^)]+\)/.test(rawTrim.replace(/\(temiz kara s[ıi]n[ıi]r[ıi]\)/gi, "")) || rawTrim.indexOf(",") !== -1) {
             return null;
         }
-        var cleanS = s.replace(/\(temiz kara s[ıi]n[ıi]r[ıi]\)/gi, "").trim();
-        var trMap = { 'ı': 'i', 'İ': 'i', 'ç': 'c', 'ğ': 'g', 'ö': 'o', 'ş': 's', 'ü': 'u' };
-        var norm = cleanS;
-        for (var k in trMap) {
-            norm = norm.split(k).join(trMap[k]);
-        }
+        var cleanS = rawTrim.replace(/\(temiz kara s[ıi]n[ıi]r[ıi]\)/gi, "").trim();
+        var norm = stripTurkishAndDiacritics(cleanS);
+        var low = cleanS.toLowerCase();
         if (db[norm]) return db[norm];
-        if (db[cleanS]) return db[cleanS];
+        if (db[low]) return db[low];
         return null;
     }
 
@@ -2233,14 +2243,24 @@
         nl: "NLD", be: "BEL", ch: "CHE", at: "AUT", pl: "POL", ua: "UKR",
         jp: "JPN", cn: "CHN", kr: "KOR", in: "IND", br: "BRA", ca: "CAN",
         au: "AUS", mx: "MEX", sa: "SAU", eg: "EGY", ae: "ARE", qa: "QAT",
-        pt: "PRT", se: "SWE", no: "NOR", fi: "FIN", dk: "DNK", ro: "ROU"
+        pt: "PRT", se: "SWE", no: "NOR", fi: "FIN", dk: "DNK", ro: "ROU",
+        al: "ALB", dz: "DZA", ar: "ARG", bh: "BHR", bd: "BGD", by: "BLR",
+        ba: "BIH", cl: "CHL", co: "COL", hr: "HRV", cu: "CUB", cz: "CZE",
+        ee: "EST", et: "ETH", hu: "HUN", is: "ISL", id: "IDN", ie: "IRL",
+        il: "ISR", jo: "JOR", kz: "KAZ", ke: "KEN", kw: "KWT", kg: "KGZ",
+        lv: "LVA", lb: "LBN", ly: "LBY", lt: "LTU", lu: "LUX", mk: "MKD",
+        my: "MYS", mt: "MLT", ma: "MAR", md: "MDA", me: "MNE", mn: "MNG",
+         nz: "NZL", ng: "NGA", kp: "PRK", om: "OMN", pk: "PAK", ps: "PSE",
+        pe: "PER", ph: "PHL", rs: "SRB", sg: "SGP", sk: "SVK", si: "SVN",
+        za: "ZAF", lk: "LKA", sd: "SDN", tw: "TWN", tj: "TJK", tz: "TZA",
+        th: "THA", tn: "TUN", tm: "TKM", uz: "UZB", ve: "VEN", vn: "VNM",
+        ye: "YEM"
     };
 
     function normalizeGeoName(str) {
-        var s = String(str || "").toLowerCase().trim();
-        var trMap = { 'ı': 'i', 'İ': 'i', 'ç': 'c', 'ğ': 'g', 'ö': 'o', 'ş': 's', 'ü': 'u' };
-        for (var k in trMap) s = s.split(k).join(trMap[k]);
-        return s.replace(/\s+(province|ili|il|state|region|governorate)$/i, "").trim();
+        return stripTurkishAndDiacritics(str)
+            .replace(/\s+(province|ili|il|state|region|governorate|metropolitan municipality|buyuksehir)$/i, "")
+            .trim();
     }
 
     function fetchCleanLandProvince(provinceName, countryCode2) {
@@ -2248,14 +2268,26 @@
         var iso3 = ISO2_TO_ISO3[cc2];
         if (!iso3 || !provinceName) return Promise.resolve(null);
         var targetNorm = normalizeGeoName(provinceName);
+        if (!targetNorm) return Promise.resolve(null);
 
         function matchFeature(features) {
             if (!features || !features.length) return null;
+            // Pass 1: Exact normalized name match (prevents partial district hijack)
             for (var i = 0; i < features.length; i++) {
                 var f = features[i];
                 var nm = normalizeGeoName((f.properties && (f.properties.shapeName || f.properties.name)) || "");
-                if (nm === targetNorm || nm.indexOf(targetNorm) !== -1 || targetNorm.indexOf(nm) !== -1) {
+                if (nm === targetNorm) {
                     return f;
+                }
+            }
+            // Pass 2: Safe prefix/word match when length >= 4
+            if (targetNorm.length >= 4) {
+                for (var j = 0; j < features.length; j++) {
+                    var f2 = features[j];
+                    var nm2 = normalizeGeoName((f2.properties && (f2.properties.shapeName || f2.properties.name)) || "");
+                    if (nm2 && (nm2.indexOf(targetNorm) === 0 || targetNorm.indexOf(nm2) === 0)) {
+                        return f2;
+                    }
                 }
             }
             return null;
@@ -2321,56 +2353,134 @@
         }
     }
 
-    function performNominatimDownload(queryName, autoDrawInAE) {
+    function resolveNominatimItemToFeature(item, callback) {
         var includeSeaEl = document.getElementById("chkIncludeSeaBoundary");
         var includeSea = includeSeaEl ? includeSeaEl.checked : false;
+        var rawShort = (item.name || (item.display_name || "").split(",")[0] || "Feature").trim();
+        var cleanLookupName = rawShort
+            .replace(/^\[[^\]]+\]\s*/, "")
+            .replace(/\s*\([^)]*\)/g, "")
+            .replace(/\s*\[[^\]]*\]/g, "")
+            .trim() || rawShort;
+        var cc2 = (item.address && item.address.country_code) ? item.address.country_code : "";
+        var addrType = String(item.addresstype || item.type || "").toLowerCase();
+        var rawExtracted = item.geojson ? extractPathsFromGeoJSON(item.geojson) : { paths: [], closed: true };
+
+        function done(extracted, suffix, customGj, overrideLat, overrideLon, overrideZoom) {
+            var hasPoly = extracted.paths && extracted.paths.length > 0;
+            callback({
+                id: "feat_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+                name: cleanLookupName + (suffix || ""),
+                type: hasPoly ? (extracted.closed ? "POLYGON" : "LINE") : "POINT",
+                lat: overrideLat !== undefined ? overrideLat : parseFloat(item.lat),
+                lon: overrideLon !== undefined ? overrideLon : parseFloat(item.lon),
+                zoom: overrideZoom || 8,
+                geojson: customGj || item.geojson || null,
+                polygons: extracted.paths || [],
+                closed: extracted.closed
+            });
+        }
+
+        if (includeSea) {
+            done(rawExtracted, rawExtracted.paths.length ? " (Deniz Dahil)" : "", null);
+            return;
+        }
+
+        // 1. Check clean land-only Country DB first if this item is a country
+        if (addrType === "country" || !cc2) {
+            getCleanCountry(cleanLookupName, function (cleanCountry) {
+                if (cleanCountry && cleanCountry.paths && cleanCountry.paths.length > 0) {
+                    var gjCountry = {
+                        type: "MultiPolygon",
+                        coordinates: cleanCountry.paths.map(function (r) { return [r]; })
+                    };
+                    done({ paths: cleanCountry.paths, closed: true }, " (Kara Sınırı)", gjCountry, cleanCountry.lat, cleanCountry.lon, 5.5);
+                    return;
+                }
+                checkProvinceOrFallback();
+            });
+            return;
+        }
+
+        checkProvinceOrFallback();
+
+        function checkProvinceOrFallback() {
+            // 2. Check clean land-only ADM1 Province DB (geoBoundaries) so coastal provinces like İstanbul/Hatay/İzmir have ZERO sea box!
+            var inferCc2 = cc2;
+            if (!inferCc2 && item.display_name) {
+                var dispNorm = stripTurkishAndDiacritics(item.display_name);
+                var countryHints = [
+                    ["turkiye", "tr"], ["turkey", "tr"], ["germany", "de"], ["deutschland", "de"],
+                    ["france", "fr"], ["united states", "us"], ["united kingdom", "gb"], ["italy", "it"],
+                    ["italia", "it"], ["spain", "es"], ["espana", "es"], ["greece", "gr"], ["iran", "ir"],
+                    ["azerbaijan", "az"], ["azerbaycan", "az"], ["syria", "sy"], ["suriye", "sy"], ["russia", "ru"]
+                ];
+                for (var hi = 0; hi < countryHints.length; hi++) {
+                    if (dispNorm.indexOf(countryHints[hi][0]) !== -1) {
+                        inferCc2 = countryHints[hi][1];
+                        break;
+                    }
+                }
+            }
+            if (inferCc2) {
+                fetchCleanLandProvince(cleanLookupName, inferCc2).then(function (adm1Feat) {
+                    if (adm1Feat && adm1Feat.geometry) {
+                        var cleanExt = extractPathsFromGeoJSON(adm1Feat.geometry);
+                        if (cleanExt.paths && cleanExt.paths.length > 0) {
+                            done(cleanExt, " (Kara Sınırı)", adm1Feat);
+                            return;
+                        }
+                    }
+                    // If user clicked a Photon/MapTiler point item that had no polygon at all, try Nominatim polygon lookup
+                    if (!rawExtracted.paths.length && item.source && item.source !== "Nominatim") {
+                        searchNominatimOnly(cleanLookupName, true).then(function (nomList) {
+                            var polyHit = null;
+                            for (var ni = 0; ni < nomList.length; ni++) {
+                                if (nomList[ni].geojson && (nomList[ni].geojson.type === "Polygon" || nomList[ni].geojson.type === "MultiPolygon")) {
+                                    polyHit = nomList[ni];
+                                    break;
+                                }
+                            }
+                            if (polyHit) {
+                                resolveNominatimItemToFeature(polyHit, callback);
+                            } else {
+                                done(rawExtracted, "", null);
+                            }
+                        });
+                        return;
+                    }
+                    done(rawExtracted, "", null);
+                });
+            } else {
+                done(rawExtracted, "", null);
+            }
+        }
+    }
+
+    function performNominatimDownload(queryName, autoDrawInAE) {
         setStatus("Downloading GeoJSON Feature '" + queryName + "'...");
         searchNominatim(queryName, true).then(function (results) {
             if (!results || !results.length) {
                 setStatus("Feature bulunamadı: " + queryName, true);
                 return;
             }
+            // Prefer first result that actually carries a Polygon/MultiPolygon geometry (avoids city-center Point nodes)
             var best = results[0];
-            var cleanName = best.display_name.split(",")[0];
-            var cc2 = best.address && best.address.country_code ? best.address.country_code : "";
-
-            function finalizeFeat(extracted, labelSuffix, customGeojson) {
-                var newFeat = {
-                    id: "feat_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-                    name: cleanName + (labelSuffix || ""),
-                    type: extracted.paths.length > 0 ? (extracted.closed ? "POLYGON" : "LINE") : "POINT",
-                    lat: parseFloat(best.lat),
-                    lon: parseFloat(best.lon),
-                    zoom: 8,
-                    geojson: customGeojson || best.geojson || null,
-                    polygons: extracted.paths,
-                    closed: extracted.closed
-                };
+            for (var ri = 0; ri < results.length; ri++) {
+                var gj = results[ri] && results[ri].geojson;
+                if (gj && (gj.type === "Polygon" || gj.type === "MultiPolygon")) {
+                    best = results[ri];
+                    break;
+                }
+            }
+            resolveNominatimItemToFeature(best, function (newFeat) {
                 pushUniqueFeature(newFeat);
                 selectFeature(newFeat.id, true);
-                setStatus("Feature '" + newFeat.name + "' eklendi (" + extracted.paths.length + " vektör yolu).");
-
+                setStatus("Feature '" + newFeat.name + "' eklendi (" + newFeat.polygons.length + " vektör yolu).");
                 if (autoDrawInAE) {
                     drawFeatureInAE(newFeat);
                 }
-            }
-
-            if (!includeSea && cc2) {
-                fetchCleanLandProvince(cleanName, cc2).then(function (adm1Feat) {
-                    if (adm1Feat && adm1Feat.geometry) {
-                        var cleanExt = extractPathsFromGeoJSON(adm1Feat.geometry);
-                        if (cleanExt.paths && cleanExt.paths.length > 0) {
-                            finalizeFeat(cleanExt, " (Kara Sınırı)", adm1Feat);
-                            return;
-                        }
-                    }
-                    var fallbackExt = best.geojson ? extractPathsFromGeoJSON(best.geojson) : { paths: [], closed: true };
-                    finalizeFeat(fallbackExt, "", null);
-                });
-            } else {
-                var extracted = best.geojson ? extractPathsFromGeoJSON(best.geojson) : { paths: [], closed: true };
-                finalizeFeat(extracted, includeSea ? " (Deniz Dahil)" : "", null);
-            }
+            });
         }).catch(function (err) {
             setStatus("Download Feature Hatası: " + err.message, true);
         });
@@ -2441,7 +2551,7 @@
 
     // Ramer-Douglas-Peucker (RDP) polygon simplification for AE Shape Layer performance
     function simplifyRingRDP(points, epsilon) {
-        if (!points || points.length <= 4 || !epsilon || epsilon <= 0) return points;
+        if (!points || points.length <= 12 || !epsilon || epsilon <= 0) return points;
         function sqSegDist(p, p1, p2) {
             var x = p1[0], y = p1[1], dx = p2[0] - x, dy = p2[1] - y;
             if (dx !== 0 || dy !== 0) {
@@ -2489,8 +2599,26 @@
         var simpEl = document.getElementById("inpSimplifyTolerance");
         var tol = simpEl ? (parseFloat(simpEl.value) || 0) : 0;
         var polys = feat.polygons;
-        if (tol > 0) {
-            polys = polys.map(function (ring) { return simplifyRingRDP(ring, tol); });
+        if (tol > 0 && polys.length > 0) {
+            var effectiveTol = tol;
+            // Scale "Auto" (0.015) relative to the feature's geographic span so provinces/straits
+            // like İstanbul Boğazı & Adalar stay crisp (~90m) while large countries simplify smoothly!
+            if (Math.abs(tol - 0.015) < 0.001) {
+                var minLon = 999, maxLon = -999, minLat = 999, maxLat = -999;
+                for (var pi = 0; pi < polys.length; pi++) {
+                    var rg = polys[pi];
+                    for (var qi = 0; qi < rg.length; qi += 3) {
+                        var pt = rg[qi];
+                        if (pt[0] < minLon) minLon = pt[0];
+                        if (pt[0] > maxLon) maxLon = pt[0];
+                        if (pt[1] < minLat) minLat = pt[1];
+                        if (pt[1] > maxLat) maxLat = pt[1];
+                    }
+                }
+                var geoSpan = Math.max(0.05, Math.max(maxLon - minLon, maxLat - minLat));
+                effectiveTol = Math.min(0.015, Math.max(0.0004, geoSpan * 0.0008));
+            }
+            polys = polys.map(function (ring) { return simplifyRingRDP(ring, effectiveTol); });
         }
         payload.name = feat.name.replace(/\s+/g, "_");
         payload.polygons = polys;
@@ -2572,7 +2700,7 @@
     // =========================================================================
     // GEOUPDATER: AUTOMATIC & ON-DEMAND GITHUB UPDATE ENGINE
     // =========================================================================
-    var CURRENT_VERSION = "3.0.3";
+    var CURRENT_VERSION = "3.0.4";
     var GeoUpdater = {
         currentVersion: CURRENT_VERSION,
         defaultRepo: "muhammedakifkayacan/geomotion-pro",
@@ -3481,28 +3609,41 @@
         function executeSearch() {
             var q = searchInput.value.trim();
             if (!q) return;
-            // Direct Lat,Lon coordinate detection (e.g. copied from Google Maps like "41.0422, 28.9892")
-            var coordMatch = q.match(/^([-+]?\d{1,2}(?:\.\d+)?)[,\s]+([-+]?\d{1,3}(?:\.\d+)?)$/);
-            if (coordMatch) {
-                var cLat = parseFloat(coordMatch[1]);
-                var cLon = parseFloat(coordMatch[2]);
-                if (!isNaN(cLat) && !isNaN(cLon) && Math.abs(cLat) <= 90 && Math.abs(cLon) <= 180) {
-                    if (map) map.setView([cLat, cLon], Math.max(map.getZoom(), 15));
-                    setStatus("Koordinata gidildi: " + cLat.toFixed(5) + ", " + cLon.toFixed(5));
-                    var coordFeat = {
-                        id: "coord_" + Date.now(),
-                        name: "İşletme / Konum (" + cLat.toFixed(4) + ", " + cLon.toFixed(4) + ")",
-                        type: "POINT",
-                        lat: cLat,
-                        lon: cLon,
-                        zoom: 15,
-                        polygons: [],
-                        closed: true
-                    };
-                    featureCollection.unshift(coordFeat);
-                    selectFeature(coordFeat.id, true);
+            // Direct Lat,Lon / DMS / Google Maps URL coordinate detection
+            var parsedTopCoord = (typeof parseAnyCoordinateString === "function") ? parseAnyCoordinateString(q) : null;
+            if (!parsedTopCoord) {
+                var coordMatch = q.match(/^([-+]?\d{1,2}(?:\.\d+)?)[,\s]+([-+]?\d{1,3}(?:\.\d+)?)$/);
+                if (coordMatch) {
+                    var cl1 = parseFloat(coordMatch[1]), cl2 = parseFloat(coordMatch[2]);
+                    if (!isNaN(cl1) && !isNaN(cl2) && Math.abs(cl1) <= 90 && Math.abs(cl2) <= 180) {
+                        parsedTopCoord = { lat: cl1, lon: cl2 };
+                    }
+                }
+            }
+            if (parsedTopCoord) {
+                var cLat = parsedTopCoord.lat;
+                var cLon = parsedTopCoord.lon;
+                if (window.__manualRouteMode && typeof window.__addManualRouteWaypoint === "function") {
+                    searchInput.value = "";
+                    window.__addManualRouteWaypoint(cLat, cLon, null, true);
+                    setStatus("🛣️ Koordinat rotaya durak olarak eklendi: " + cLat.toFixed(5) + ", " + cLon.toFixed(5));
                     return;
                 }
+                if (map) map.setView([cLat, cLon], Math.max(map.getZoom(), 15));
+                setStatus("Koordinata gidildi: " + cLat.toFixed(5) + ", " + cLon.toFixed(5));
+                var coordFeat = {
+                    id: "coord_" + Date.now(),
+                    name: "İşletme / Konum (" + cLat.toFixed(4) + ", " + cLon.toFixed(4) + ")",
+                    type: "POINT",
+                    lat: cLat,
+                    lon: cLon,
+                    zoom: 15,
+                    polygons: [],
+                    closed: true
+                };
+                featureCollection.unshift(coordFeat);
+                selectFeature(coordFeat.id, true);
+                return;
             }
             setStatus("Searching Nominatim OSM for '" + q + "'...");
             searchNominatim(q, true).then(function (results) {
@@ -3518,26 +3659,27 @@
                     row.className = "search-result-item";
                     var extracted = item.geojson ? extractPathsFromGeoJSON(item.geojson) : { paths: [], closed: true };
                     var hasPoly = extracted.paths.length > 0;
+                    var shortTitle = (item.display_name || "").split(",")[0].replace(/^\[MapTiler\]\s*/i, "").trim();
                     row.innerHTML =
-                        "<span>" + item.display_name.substring(0, 50) + "</span>" +
-                        "<strong>" + (hasPoly ? "+ Polygon Feature" : "+ Point Feature") + "</strong>";
+                        "<span>" + escapeHtml(item.display_name.substring(0, 48)) + "</span>" +
+                        "<strong>" + (window.__manualRouteMode ? "🛣️ +Durak Ekle" : (hasPoly ? "+ Polygon Feature" : "+ Point Feature")) + "</strong>";
                     row.addEventListener("click", function () {
-                        var shortName = item.display_name.split(",")[0];
-                        var feat = {
-                            id: "feat_" + Date.now(),
-                            name: shortName,
-                            type: hasPoly ? (extracted.closed ? "POLYGON" : "LINE") : "POINT",
-                            lat: parseFloat(item.lat),
-                            lon: parseFloat(item.lon),
-                            zoom: 8,
-                            geojson: item.geojson || null,
-                            polygons: extracted.paths,
-                            closed: extracted.closed
-                        };
-                        featureCollection.unshift(feat);
-                        selectFeature(feat.id, true);
                         dropdown.classList.add("hidden");
-                        setStatus("'" + shortName + "' Feature Collection'a eklendi.");
+                        if (window.__manualRouteMode && typeof window.__addManualRouteWaypoint === "function") {
+                            var rLat = parseFloat(item.lat), rLon = parseFloat(item.lon);
+                            if (!isNaN(rLat) && !isNaN(rLon)) {
+                                searchInput.value = "";
+                                window.__addManualRouteWaypoint(rLat, rLon, shortTitle, true);
+                                setStatus("🛣️ '" + shortTitle + "' rotaya durak olarak eklendi.");
+                                return;
+                            }
+                        }
+                        setStatus("'" + shortTitle + "' sınır verisi hazırlanıyor...");
+                        resolveNominatimItemToFeature(item, function (feat) {
+                            pushUniqueFeature(feat);
+                            selectFeature(feat.id, true);
+                            setStatus("'" + feat.name + "' Feature Collection'a eklendi (" + feat.polygons.length + " yol).");
+                        });
                     });
                     dropdown.appendChild(row);
                 });
@@ -3582,6 +3724,9 @@
         var btnPickOnMap = document.getElementById("btnPickFeatureOnMap");
         if (btnPickOnMap) {
             btnPickOnMap.addEventListener("click", function () {
+                if (!window.__pickFeatureOnMapMode && window.__manualRouteMode && typeof window.__setManualRouteMode === "function") {
+                    window.__setManualRouteMode(false);
+                }
                 window.__pickFeatureOnMapMode = !window.__pickFeatureOnMapMode;
                 btnPickOnMap.style.background = window.__pickFeatureOnMapMode ? "rgba(56,189,248,0.28)" : "";
                 btnPickOnMap.style.borderColor = window.__pickFeatureOnMapMode ? "#38bdf8" : "";
@@ -3816,91 +3961,1034 @@
             setStatus("Yeni Layer Style kaydedildi.");
         });
 
-        function runRouteConnect(sendToAE) {
-            var startQ = document.getElementById("routeStartInput").value.trim() || "İstanbul";
-            var endQ = document.getElementById("routeEndInput").value.trim() || "Ankara";
-            var mode = document.getElementById("routeModeSelect").value;
-            var strokeColor = document.getElementById("routeStrokeColor").value;
-            var duration = parseFloat(document.getElementById("routeDurationInput").value) || 4.0;
-            var dashed = document.getElementById("routeDashedCheck").checked;
-            var addHead = document.getElementById("routeHeadMarkerCheck").checked;
-            var camFollow = document.getElementById("routeCameraFollowCheck").checked;
+        // =====================================================================
+        // INTERACTIVE MANUAL MULTI-WAYPOINT ROUTE & DIRECTIONS BUILDER
+        // =====================================================================
+        var manualWaypoints = [];
+        var manualRouteCoords = [];
+        var manualRouteSummary = "";
+        var manualRouteReqSeq = 0;
 
-            setStatus("Connecting Features: " + startQ + " -> " + endQ + "...");
-            Promise.all([searchNominatim(startQ, false), searchNominatim(endQ, false)])
+        function computeHaversineKm(lon1, lat1, lon2, lat2) {
+            var dLat = (lat2 - lat1) * Math.PI / 180;
+            var dLon = (lon2 - lon1) * Math.PI / 180;
+            var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function formatDriveDuration(sec) {
+            if (!sec || isNaN(sec) || sec <= 0) return "";
+            var totalMin = Math.max(1, Math.round(sec / 60));
+            if (totalMin < 60) return "~" + totalMin + " dk";
+            var hrs = Math.floor(totalMin / 60);
+            var mins = totalMin % 60;
+            return "~" + hrs + " sa" + (mins > 0 ? (" " + mins + " dk") : "");
+        }
+
+        function buildParabolicFlightLegs(stops) {
+            var all = [];
+            for (var i = 0; i < stops.length - 1; i++) {
+                var pA = [stops[i].lon, stops[i].lat];
+                var pB = [stops[i + 1].lon, stops[i + 1].lat];
+                var spanLon = pB[0] - pA[0];
+                var spanLat = pB[1] - pA[1];
+                var degDist = Math.sqrt(spanLon * spanLon + spanLat * spanLat);
+                var liftLat = Math.min(18.0, degDist * 0.22);
+                var steps = 36;
+                for (var si = (i === 0 ? 0 : 1); si <= steps; si++) {
+                    var t = si / steps;
+                    all.push([
+                        pA[0] + spanLon * t,
+                        pA[1] + spanLat * t + Math.sin(Math.PI * t) * liftLat
+                    ]);
+                }
+            }
+            return all;
+        }
+
+        function syncRouteModeUI(modeVal) {
+            var sel = document.getElementById("routeModeSelect");
+            if (sel && sel.value !== modeVal) sel.value = modeVal;
+            var pills = document.querySelectorAll(".gl-rh-mode");
+            for (var i = 0; i < pills.length; i++) {
+                pills[i].classList.toggle("active", pills[i].getAttribute("data-rmode") === modeVal);
+            }
+        }
+
+        function parseAnyCoordinateString(rawStr) {
+            if (!rawStr) return null;
+            var s = String(rawStr).trim();
+            if (s.length < 5) return null;
+
+            // 1. Google Maps / Apple Maps / OpenStreetMap URL extraction
+            var mAtUrl = s.match(/@([-+]?\d{1,2}\.\d+),([-+]?\d{1,3}\.\d+)/);
+            if (mAtUrl) {
+                var uLat = parseFloat(mAtUrl[1]), uLon = parseFloat(mAtUrl[2]);
+                if (Math.abs(uLat) <= 90 && Math.abs(uLon) <= 180) {
+                    return { lat: uLat, lon: uLon, isCoord: true, name: uLat.toFixed(4) + ", " + uLon.toFixed(4) };
+                }
+            }
+            var mQueryUrl = s.match(/[?&](?:q|ll|query|destination|origin)=([-+]?\d{1,2}\.\d+)(?:%2C|,)([-+]?\d{1,3}\.\d+)/i);
+            if (mQueryUrl) {
+                var qLat = parseFloat(mQueryUrl[1]), qLon = parseFloat(mQueryUrl[2]);
+                if (Math.abs(qLat) <= 90 && Math.abs(qLon) <= 180) {
+                    return { lat: qLat, lon: qLon, isCoord: true, name: qLat.toFixed(4) + ", " + qLon.toFixed(4) };
+                }
+            }
+            var mOsmUrl = s.match(/#map=\d+\/([-+]?\d{1,2}\.\d+)\/([-+]?\d{1,3}\.\d+)/i);
+            if (mOsmUrl) {
+                var oLat = parseFloat(mOsmUrl[1]), oLon = parseFloat(mOsmUrl[2]);
+                if (Math.abs(oLat) <= 90 && Math.abs(oLon) <= 180) {
+                    return { lat: oLat, lon: oLon, isCoord: true, name: oLat.toFixed(4) + ", " + oLon.toFixed(4) };
+                }
+            }
+
+            // 2. DMS Degrees/Minutes/Seconds (supports N/S/E/W and Turkish K/G/D/B!)
+            var dmsRe = /(\d{1,3})\s*[°d]\s*(\d{1,2})?\s*['′m]?\s*(\d{1,2}(?:\.\d+)?)?\s*["″s]?\s*([NSEWKGDB])/gi;
+            var dmsParts = [];
+            var dm;
+            while ((dm = dmsRe.exec(s)) !== null) {
+                var deg = parseFloat(dm[1]) || 0;
+                var min = parseFloat(dm[2]) || 0;
+                var sec = parseFloat(dm[3]) || 0;
+                var hemi = dm[4].toUpperCase();
+                var dec = deg + (min / 60.0) + (sec / 3600.0);
+                if (hemi === "S" || hemi === "G" || hemi === "W" || hemi === "B") dec = -dec;
+                var isLonHemi = (hemi === "E" || hemi === "W" || hemi === "D" || hemi === "B");
+                dmsParts.push({ val: dec, isLon: isLonHemi });
+            }
+            if (dmsParts.length === 2) {
+                var latDms = dmsParts[0].isLon ? dmsParts[1].val : dmsParts[0].val;
+                var lonDms = dmsParts[0].isLon ? dmsParts[0].val : dmsParts[1].val;
+                if (Math.abs(latDms) <= 90 && Math.abs(lonDms) <= 180) {
+                    return { lat: latDms, lon: lonDms, isCoord: true, name: latDms.toFixed(4) + ", " + lonDms.toFixed(4) };
+                }
+            }
+
+            // 3. Decimal Lat,Lon ("41.0082, 28.9784" / "41.0082; 28.9784" / "Lat: 41.0082 Lon: 28.9784")
+            var cleanedDec = s.replace(/\b(?:lat(?:itude)?|enlem|lon(?:gitude)?|lng|boylam)\s*[:=]?\s*/gi, " ").trim();
+            var decMatch = cleanedDec.match(/^([-+]?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*([-+]?\d{1,3}(?:\.\d+)?)$/);
+            if (decMatch) {
+                var dLat = parseFloat(decMatch[1]);
+                var dLon = parseFloat(decMatch[2]);
+                if (!isNaN(dLat) && !isNaN(dLon) && Math.abs(dLat) <= 90 && Math.abs(dLon) <= 180) {
+                    return { lat: dLat, lon: dLon, isCoord: true, name: dLat.toFixed(4) + ", " + dLon.toFixed(4) };
+                }
+            }
+            return null;
+        }
+
+        function renderWaypointChipsInto(containerEl, emptyHtml) {
+            if (!containerEl) return;
+            var n = manualWaypoints.length;
+            if (n === 0) {
+                if (emptyHtml) {
+                    containerEl.innerHTML = emptyHtml;
+                    containerEl.classList.remove("hidden");
+                } else {
+                    containerEl.innerHTML = "";
+                    containerEl.classList.add("hidden");
+                }
+                return;
+            }
+            containerEl.classList.remove("hidden");
+            containerEl.innerHTML = "";
+            manualWaypoints.forEach(function (wp, idx) {
+                if (idx > 0) {
+                    var arr = document.createElement("span");
+                    arr.className = "gl-wp-arrow";
+                    arr.textContent = "→";
+                    containerEl.appendChild(arr);
+                }
+                var chip = document.createElement("div");
+                chip.className = "gl-wp-chip" + (idx === 0 ? " is-start" : (idx === n - 1 && n > 1 ? " is-end" : ""));
+                chip.title = wp.lat.toFixed(4) + ", " + wp.lon.toFixed(4) + " (Haritada gitmek için tıkla)";
+                var numSpan = document.createElement("span");
+                numSpan.className = "gl-wp-chip-num";
+                numSpan.textContent = String(idx + 1);
+                var lblSpan = document.createElement("span");
+                lblSpan.textContent = wp.label || ("Durak " + (idx + 1));
+                var delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "gl-wp-chip-del";
+                delBtn.title = "Bu durağı kaldır";
+                delBtn.textContent = "✕";
+                delBtn.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    removeManualWaypointAt(idx);
+                });
+                chip.addEventListener("click", function () {
+                    if (map) map.flyTo([wp.lat, wp.lon], Math.max(map.getZoom(), 9), { duration: 0.7 });
+                });
+                chip.appendChild(numSpan);
+                chip.appendChild(lblSpan);
+                chip.appendChild(delBtn);
+                containerEl.appendChild(chip);
+            });
+        }
+
+        function updateManualRouteHudAndChips() {
+            var n = manualWaypoints.length;
+            var hudStatus = document.getElementById("lblManualRouteSummary");
+            var btnUndo = document.getElementById("btnRouteUndoPoint");
+            var btnRev = document.getElementById("btnRouteReverse");
+            var btnClr = document.getElementById("btnRouteClearPoints");
+            var btnDraw = document.getElementById("btnRouteDrawToAE");
+
+            if (btnUndo) btnUndo.disabled = (n === 0);
+            if (btnRev) btnRev.disabled = (n < 2);
+            if (btnClr) btnClr.disabled = (n === 0);
+            if (btnDraw) btnDraw.disabled = (n < 2);
+
+            if (hudStatus) {
+                if (n === 0) {
+                    hudStatus.textContent = "Haritaya tıkla veya üstten konum/koordinat ekle";
+                } else if (n === 1) {
+                    hudStatus.textContent = "1. " + manualWaypoints[0].label + " eklendi — 2. durağı seçin veya tıklayın";
+                } else {
+                    hudStatus.textContent = manualRouteSummary || (n + " durak hazır");
+                }
+            }
+
+            // Sync Start / End quick inputs when 2+ manual stops exist
+            if (n >= 1) {
+                var inpA = document.getElementById("routeStartInput");
+                if (inpA && manualWaypoints[0].label) inpA.value = manualWaypoints[0].label;
+            }
+            if (n >= 2) {
+                var inpB = document.getElementById("routeEndInput");
+                if (inpB && manualWaypoints[n - 1].label) inpB.value = manualWaypoints[n - 1].label;
+            }
+
+            // Render interactive chips inside BOTH HUD strip and #tab-routes!
+            renderWaypointChipsInto(document.getElementById("hudWaypointsStrip"), "");
+            renderWaypointChipsInto(
+                document.getElementById("manualWaypointsList"),
+                '<span class="gl-wp-empty-hint">💡 İster kutudan <strong>şehir / ilçe / mekan seçin</strong> veya <strong>koordinat (41.01, 28.97)</strong> yapıştırın, ister haritada noktalara tıklayıp sürükleyin.</span>'
+            );
+        }
+
+        function rebuildManualWaypointMarkers() {
+            if (!map) return;
+            var total = manualWaypoints.length;
+            manualWaypoints.forEach(function (wp, idx) {
+                if (wp.marker) {
+                    try { map.removeLayer(wp.marker); } catch (e) {}
+                    wp.marker = null;
+                }
+                var cls = idx === 0 ? "wp-start" : (idx === total - 1 && total > 1 ? "wp-end" : "wp-mid");
+                var icon = L.divIcon({
+                    className: "gl-wp-div-icon",
+                    html: '<div class="gl-wp-badge ' + cls + '" title="' +
+                        escapeHtml((idx + 1) + ". " + (wp.label || "Durak") + " — Sürükleyerek taşı • Sağ tıkla sil") + '">' +
+                        (idx + 1) + '</div>',
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11]
+                });
+                var mk = L.marker([wp.lat, wp.lon], { icon: icon, draggable: true, zIndexOffset: 900 + idx }).addTo(map);
+                mk.on("click", function (ev) {
+                    if (ev && ev.originalEvent) L.DomEvent.stopPropagation(ev.originalEvent);
+                });
+                mk.on("contextmenu", function (ev) {
+                    if (ev && ev.originalEvent) {
+                        ev.originalEvent.preventDefault();
+                        L.DomEvent.stopPropagation(ev.originalEvent);
+                    }
+                    removeManualWaypointAt(idx);
+                });
+                mk.on("dragend", function () {
+                    var pos = mk.getLatLng();
+                    wp.lat = pos.lat;
+                    wp.lon = pos.lng;
+                    wp.label = "Durak " + (idx + 1) + " (" + wp.lat.toFixed(2) + "," + wp.lon.toFixed(2) + ")";
+                    updateManualRouteHudAndChips();
+                    reverseNameManualWaypoint(wp);
+                    recalcManualRouteGeometry(false);
+                });
+                wp.marker = mk;
+            });
+        }
+
+        function reverseNameManualWaypoint(wp) {
+            var phUrl = "https://photon.komoot.io/reverse?lat=" + wp.lat.toFixed(5) + "&lon=" + wp.lon.toFixed(5) + "&lang=default";
+            fetch(phUrl)
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (data) {
+                    var feat = data && data.features && data.features[0];
+                    var p = feat && feat.properties;
+                    if (p) {
+                        var shortName = p.city || p.town || p.district || p.county || p.name || p.state || p.country;
+                        if (p.street && (p.district || p.city)) {
+                            shortName = p.street + " (" + (p.district || p.city) + ")";
+                        } else if (p.name && p.city && p.name !== p.city && shortName === p.city) {
+                            shortName = p.name + " (" + p.city + ")";
+                        }
+                        if (shortName) {
+                            wp.label = String(shortName).substring(0, 32);
+                            updateManualRouteHudAndChips();
+                            rebuildManualWaypointMarkers();
+                            return;
+                        }
+                    }
+                    // Fallback to Nominatim reverse
+                    return fetch("https://nominatim.openstreetmap.org/reverse?format=json&zoom=12&lat=" + wp.lat.toFixed(5) + "&lon=" + wp.lon.toFixed(5), {
+                        headers: { "Accept-Language": currentLang || "tr,en" }
+                    }).then(function (rn) { return rn.ok ? rn.json() : null; }).then(function (nd) {
+                        if (nd && nd.address) {
+                            var a = nd.address;
+                            var nm = a.road || a.suburb || a.town || a.city_district || a.city || a.province || a.state || a.country;
+                            if (nm) {
+                                wp.label = String(nm).substring(0, 32);
+                                updateManualRouteHudAndChips();
+                                rebuildManualWaypointMarkers();
+                            }
+                        }
+                    });
+                })
+                .catch(function () {});
+        }
+
+        function renderPreviewPolyline(coords, fitMap) {
+            if (!map) return;
+            if (previewRouteLayer) {
+                try { map.removeLayer(previewRouteLayer); } catch (e) {}
+                previewRouteLayer = null;
+            }
+            if (!coords || coords.length < 2) return;
+            var strokeColor = (document.getElementById("routeStrokeColor") && document.getElementById("routeStrokeColor").value) || "#f43f5e";
+            var dashed = !!(document.getElementById("routeDashedCheck") && document.getElementById("routeDashedCheck").checked);
+            var latLngs = coords.map(function (c) { return [c[1], c[0]]; });
+            previewRouteLayer = L.polyline(latLngs, {
+                color: strokeColor,
+                weight: 4.5,
+                opacity: 0.94,
+                dashArray: dashed ? "9, 7" : null
+            }).addTo(map);
+            if (fitMap) {
+                map.fitBounds(previewRouteLayer.getBounds(), { padding: [32, 32] });
+            }
+        }
+
+        function recalcManualRouteGeometry(fitMap) {
+            var n = manualWaypoints.length;
+            var infoEl = document.getElementById("routeDistanceInfo");
+            if (n < 2) {
+                manualRouteCoords = [];
+                manualRouteSummary = "";
+                if (previewRouteLayer && map) {
+                    try { map.removeLayer(previewRouteLayer); } catch (e) {}
+                    previewRouteLayer = null;
+                }
+                if (infoEl) infoEl.classList.add("hidden");
+                updateManualRouteHudAndChips();
+                return Promise.resolve([]);
+            }
+
+            var mode = (document.getElementById("routeModeSelect") && document.getElementById("routeModeSelect").value) || "driving";
+            var reqId = ++manualRouteReqSeq;
+
+            if (mode === "driving") {
+                var hudStatus = document.getElementById("lblManualRouteSummary");
+                if (hudStatus) hudStatus.textContent = "⏳ OSRM yol tarifi hesaplanıyor (" + n + " durak)...";
+                var coordQuery = manualWaypoints.map(function (w) {
+                    return w.lon.toFixed(5) + "," + w.lat.toFixed(5);
+                }).join(";");
+                var osrmUrl = "https://router.project-osrm.org/route/v1/driving/" + coordQuery + "?overview=full&geometries=geojson";
+                return fetch(osrmUrl)
+                    .then(function (r) { return r.json(); })
+                    .then(function (data) {
+                        if (reqId !== manualRouteReqSeq) return manualRouteCoords;
+                        if (data && data.routes && data.routes.length && data.routes[0].geometry && data.routes[0].geometry.coordinates.length >= 2) {
+                            var rt = data.routes[0];
+                            manualRouteCoords = rt.geometry.coordinates;
+                            var kmStr = (rt.distance / 1000).toFixed(1) + " km";
+                            var durStr = formatDriveDuration(rt.duration);
+                            manualRouteSummary = "🚗 " + n + " durak • " + kmStr + (durStr ? (" • " + durStr) : "");
+                            if (infoEl) {
+                                infoEl.textContent = manualRouteSummary + " • " + manualRouteCoords.length + " yol noktası (OSRM)";
+                                infoEl.classList.remove("hidden");
+                            }
+                            renderPreviewPolyline(manualRouteCoords, fitMap);
+                            updateManualRouteHudAndChips();
+                            setStatus("Yol tarifi hazır: " + manualRouteSummary + " — '🎬 AE'ye Çiz' ile sahneye aktarabilirsiniz.");
+                            return manualRouteCoords;
+                        }
+                        // Fallback if ocean/unroutable between stops
+                        manualRouteCoords = manualWaypoints.map(function (w) { return [w.lon, w.lat]; });
+                        manualRouteSummary = "📏 " + n + " durak (Karayolu bulunamadı — düz hat)";
+                        if (infoEl) {
+                            infoEl.textContent = manualRouteSummary;
+                            infoEl.classList.remove("hidden");
+                        }
+                        renderPreviewPolyline(manualRouteCoords, fitMap);
+                        updateManualRouteHudAndChips();
+                        return manualRouteCoords;
+                    })
+                    .catch(function () {
+                        manualRouteCoords = manualWaypoints.map(function (w) { return [w.lon, w.lat]; });
+                        manualRouteSummary = "📏 " + n + " durak (Çevrimdışı düz hat)";
+                        renderPreviewPolyline(manualRouteCoords, fitMap);
+                        updateManualRouteHudAndChips();
+                        return manualRouteCoords;
+                    });
+            }
+
+            // Flight or Direct multi-leg calculation
+            var totalKm = 0;
+            for (var k = 0; k < n - 1; k++) {
+                totalKm += computeHaversineKm(manualWaypoints[k].lon, manualWaypoints[k].lat, manualWaypoints[k + 1].lon, manualWaypoints[k + 1].lat);
+            }
+            if (mode === "flight") {
+                manualRouteCoords = buildParabolicFlightLegs(manualWaypoints);
+                manualRouteSummary = "✈️ " + n + " durak • " + totalKm.toFixed(1) + " km uçuş yayı";
+            } else {
+                manualRouteCoords = manualWaypoints.map(function (w) { return [w.lon, w.lat]; });
+                manualRouteSummary = "✏️ " + n + " nokta • " + totalKm.toFixed(1) + " km serbest hat";
+            }
+            if (infoEl) {
+                infoEl.textContent = manualRouteSummary + " • " + manualRouteCoords.length + " nokta";
+                infoEl.classList.remove("hidden");
+            }
+            renderPreviewPolyline(manualRouteCoords, fitMap);
+            updateManualRouteHudAndChips();
+            setStatus("Rota hazır: " + manualRouteSummary);
+            return Promise.resolve(manualRouteCoords);
+        }
+
+        function addManualRouteWaypoint(lat, lon, customLabel, flyThere) {
+            var idx = manualWaypoints.length + 1;
+            var wp = {
+                id: "wp_" + Date.now() + "_" + idx,
+                lat: lat,
+                lon: lon,
+                label: customLabel || ("Durak " + idx),
+                marker: null
+            };
+            manualWaypoints.push(wp);
+            rebuildManualWaypointMarkers();
+            updateManualRouteHudAndChips();
+            if (!customLabel) {
+                reverseNameManualWaypoint(wp);
+            }
+            if (flyThere && map && manualWaypoints.length === 1) {
+                map.flyTo([lat, lon], Math.max(map.getZoom(), 7), { duration: 0.8 });
+            }
+            recalcManualRouteGeometry(!!flyThere && manualWaypoints.length >= 2);
+        }
+        window.__addManualRouteWaypoint = addManualRouteWaypoint;
+
+        function removeManualWaypointAt(index) {
+            if (index < 0 || index >= manualWaypoints.length) return;
+            var removed = manualWaypoints.splice(index, 1)[0];
+            if (removed && removed.marker && map) {
+                try { map.removeLayer(removed.marker); } catch (e) {}
+            }
+            rebuildManualWaypointMarkers();
+            recalcManualRouteGeometry(false);
+        }
+
+        function clearAllManualWaypoints() {
+            manualWaypoints.forEach(function (w) {
+                if (w.marker && map) {
+                    try { map.removeLayer(w.marker); } catch (e) {}
+                }
+            });
+            manualWaypoints = [];
+            manualRouteCoords = [];
+            manualRouteSummary = "";
+            if (previewRouteLayer && map) {
+                try { map.removeLayer(previewRouteLayer); } catch (e) {}
+                previewRouteLayer = null;
+            }
+            var infoEl = document.getElementById("routeDistanceInfo");
+            if (infoEl) infoEl.classList.add("hidden");
+            updateManualRouteHudAndChips();
+        }
+
+        function setManualRouteMode(enabled) {
+            window.__manualRouteMode = !!enabled;
+            if (window.__manualRouteMode && window.__pickFeatureOnMapMode) {
+                window.__pickFeatureOnMapMode = false;
+                var pickBtn = document.getElementById("btnPickFeatureOnMap");
+                if (pickBtn) {
+                    pickBtn.style.background = "";
+                    pickBtn.style.borderColor = "";
+                }
+            }
+            var mapEl = document.getElementById("leafletMap");
+            if (mapEl) mapEl.classList.toggle("route-draw-cursor", window.__manualRouteMode);
+            var hud = document.getElementById("manualRouteHud");
+            if (hud) hud.classList.toggle("hidden", !window.__manualRouteMode && manualWaypoints.length === 0);
+            var btnOnMap = document.getElementById("btnToggleRouteDrawMode");
+            if (btnOnMap) btnOnMap.classList.toggle("route-mode-active", window.__manualRouteMode);
+            var btnInTab = document.getElementById("btnTabStartManualRoute");
+            if (btnInTab) {
+                btnInTab.classList.toggle("active", window.__manualRouteMode);
+                btnInTab.textContent = window.__manualRouteMode
+                    ? "🟢 Çizim Modu AÇIK — Konum/Koordinat Girin veya Haritaya Tıklayın"
+                    : "🛣️ Haritada Tıkla veya Konum/Koordinat Seçerek Rota Çiz";
+            }
+            syncRouteModeUI((document.getElementById("routeModeSelect") && document.getElementById("routeModeSelect").value) || "driving");
+            updateManualRouteHudAndChips();
+            if (window.__manualRouteMode) {
+                setTimeout(function () {
+                    var hudInp = document.getElementById("inpHudRouteStop");
+                    if (hudInp) hudInp.focus();
+                }, 60);
+            }
+            setStatus(window.__manualRouteMode
+                ? "🛣️ Rota Modu AKTİF: Kutudan şehir/ilçe/koordinat seçin veya doğrudan haritaya tıklayın."
+                : "🛣️ Rota çizim modundan çıkıldı.");
+        }
+        window.__setManualRouteMode = setManualRouteMode;
+
+        function dispatchRouteToAE(coords, stopsList, routeLabel) {
+            if (!coords || coords.length < 2) {
+                setStatus("Rota çizmek için en az 2 nokta gereklidir.", true);
+                return;
+            }
+            var mode = (document.getElementById("routeModeSelect") && document.getElementById("routeModeSelect").value) || "driving";
+            var strokeColor = (document.getElementById("routeStrokeColor") && document.getElementById("routeStrokeColor").value) || "#f43f5e";
+            var duration = parseFloat(document.getElementById("routeDurationInput") && document.getElementById("routeDurationInput").value) || 4.0;
+            var dashed = !!(document.getElementById("routeDashedCheck") && document.getElementById("routeDashedCheck").checked);
+            var addHead = !!(document.getElementById("routeHeadMarkerCheck") && document.getElementById("routeHeadMarkerCheck").checked);
+            var camFollow = !!(document.getElementById("routeCameraFollowCheck") && document.getElementById("routeCameraFollowCheck").checked);
+            var addPins = !!(document.getElementById("routeEndpointPinsCheck") && document.getElementById("routeEndpointPinsCheck").checked);
+            var headSel = document.getElementById("routeHeadStyleSelect");
+
+            var cleanCoords = (coords.length > 900 && typeof simplifyRingRDP === "function")
+                ? simplifyRingRDP(coords, 0.00035)
+                : coords;
+
+            var payload = getMapcompSettings();
+            payload.routeName = routeLabel || "Manual_Route";
+            payload.coordinates = cleanCoords;
+            payload.maxVertices = 1200;
+            payload.routeMode = mode;
+            payload.strokeColor = strokeColor;
+            payload.duration = duration;
+            payload.dashed = dashed;
+            payload.addHeadMarker = addHead;
+            payload.headStyle = headSel ? headSel.value : "arrow";
+            payload.cameraFollowRoute = camFollow;
+            payload.advancePlayheadToEnd = true;
+
+            setStatus("🎬 Rota After Effects sahnesine çiziliyor (" + coords.length + " nokta)...");
+            callHost("drawAnimatedRoute", payload, function () {
+                if (addPins && stopsList && stopsList.length >= 2) {
+                    var pinsToPlace = stopsList.length <= 6
+                        ? stopsList
+                        : [stopsList[0], stopsList[stopsList.length - 1]];
+                    pinsToPlace.forEach(function (st, idx) {
+                        var pCol = idx === 0 ? "#10b981" : (idx === pinsToPlace.length - 1 ? strokeColor : "#38bdf8");
+                        callHost("addGeoPinLabel", {
+                            compName: payload.compName,
+                            title: st.label || st.name || ("Durak " + (idx + 1)),
+                            subtitle: "",
+                            style: (idx === 0 || idx === pinsToPlace.length - 1) ? "radar" : "minimal",
+                            color: pCol,
+                            fontSize: 28,
+                            lat: st.lat,
+                            lon: st.lon,
+                            autoCounterScale: true,
+                            counterRotate: true
+                        });
+                    });
+                }
+                setStatus("✅ '" + payload.routeName + "' rotası After Effects'e çizildi!");
+            });
+
+            // Also add route to Feature Collection for re-styling / inspection
+            pushUniqueFeature({
+                id: "route_" + Date.now(),
+                name: "Rota: " + (routeLabel || "Manuel Rota"),
+                type: "ROUTE",
+                lat: coords[0][1],
+                lon: coords[0][0],
+                zoom: map ? map.getZoom() : 7,
+                polygons: [coords],
+                closed: false
+            });
+        }
+
+        function runRouteConnect(sendToAE) {
+            // If user built a manual multi-stop route (2+ stops), prioritize it seamlessly!
+            if (manualWaypoints.length >= 2) {
+                recalcManualRouteGeometry(!sendToAE).then(function (coords) {
+                    if (sendToAE && coords && coords.length >= 2) {
+                        var rLabel = manualWaypoints.map(function (w) {
+                            return (w.label || "Stop").split("(")[0].trim();
+                        }).slice(0, 4).join("_to_");
+                        dispatchRouteToAE(coords, manualWaypoints, rLabel);
+                    }
+                });
+                return;
+            }
+
+            var startInpEl = document.getElementById("routeStartInput");
+            var endInpEl = document.getElementById("routeEndInput");
+            var startQ = (startInpEl && startInpEl.value.trim()) || "İstanbul";
+            var endQ = (endInpEl && endInpEl.value.trim()) || "Ankara";
+            var mode = document.getElementById("routeModeSelect").value;
+
+            setStatus("Rota hesaplanıyor: " + startQ + " -> " + endQ + "...");
+            function resolveInputOrPicked(inpEl, qText) {
+                var picked = inpEl && inpEl.__pickedGeo;
+                if (picked && picked.queryVal === qText) {
+                    return Promise.resolve({ name: picked.name, lat: picked.lat, lon: picked.lon });
+                }
+                var asCoord = parseAnyCoordinateString(qText);
+                if (asCoord) {
+                    return Promise.resolve({ name: asCoord.name, lat: asCoord.lat, lon: asCoord.lon });
+                }
+                if (typeof resolveAnyPlaceDynamic === "function") {
+                    return resolveAnyPlaceDynamic(qText);
+                }
+                return searchNominatim(qText, false).then(function (arr) {
+                    return arr && arr[0] ? { name: qText, lat: parseFloat(arr[0].lat), lon: parseFloat(arr[0].lon) } : null;
+                });
+            }
+
+            Promise.all([resolveInputOrPicked(startInpEl, startQ), resolveInputOrPicked(endInpEl, endQ)])
                 .then(function (pair) {
-                    if (!pair[0].length || !pair[1].length) throw new Error("Konum bulunamadı.");
-                    var pA = [parseFloat(pair[0][0].lon), parseFloat(pair[0][0].lat)];
-                    var pB = [parseFloat(pair[1][0].lon), parseFloat(pair[1][0].lat)];
+                    if (!pair[0] || !pair[1]) throw new Error("Konum bulunamadı: " + startQ + " / " + endQ);
+                    var stA = { lat: pair[0].lat, lon: pair[0].lon, label: pair[0].name || startQ };
+                    var stB = { lat: pair[1].lat, lon: pair[1].lon, label: pair[1].name || endQ };
+                    var pA = [stA.lon, stA.lat];
+                    var pB = [stB.lon, stB.lat];
 
                     if (mode === "driving") {
                         var osrmUrl = "https://router.project-osrm.org/route/v1/driving/" +
                             pA[0] + "," + pA[1] + ";" + pB[0] + "," + pB[1] + "?overview=full&geometries=geojson";
                         return fetch(osrmUrl).then(function (r) { return r.json(); }).then(function (data) {
+                            var coordsOut = [pA, pB];
                             if (data.routes && data.routes.length) {
                                 var rt = data.routes[0];
                                 var b = document.getElementById("routeDistanceInfo");
-                                b.textContent = "OSRM Highway: " + (rt.distance / 1000).toFixed(1) + " km • " + rt.geometry.coordinates.length + " vertices";
-                                b.classList.remove("hidden");
-                                return rt.geometry.coordinates;
+                                var durTxt = formatDriveDuration(rt.duration);
+                                if (b) {
+                                    b.textContent = "🚗 OSRM Otoyol: " + (rt.distance / 1000).toFixed(1) + " km" +
+                                        (durTxt ? (" • " + durTxt) : "") + " • " + rt.geometry.coordinates.length + " nokta";
+                                    b.classList.remove("hidden");
+                                }
+                                coordsOut = rt.geometry.coordinates;
                             }
-                            return [pA, pB];
+                            return { coords: coordsOut, stops: [stA, stB] };
                         });
                     }
-                    // Compute Haversine distance for Flight / Straight info badge
-                    var dLat = (pB[1] - pA[1]) * Math.PI / 180;
-                    var dLon = (pB[0] - pA[0]) * Math.PI / 180;
-                    var aHarv = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                        Math.cos(pA[1] * Math.PI / 180) * Math.cos(pB[1] * Math.PI / 180) *
-                        Math.sin(dLon / 2) * Math.sin(dLon / 2);
-                    var kmDist = 6371 * 2 * Math.atan2(Math.sqrt(aHarv), Math.sqrt(1 - aHarv));
+                    var kmDist = computeHaversineKm(pA[0], pA[1], pB[0], pB[1]);
                     var infoEl = document.getElementById("routeDistanceInfo");
                     if (infoEl) {
                         infoEl.textContent = (mode === "flight" ? "✈️ Uçuş Rotası: " : "📏 Kuş Uçuşu: ") + kmDist.toFixed(1) + " km";
                         infoEl.classList.remove("hidden");
                     }
                     if (mode === "flight") {
-                        var arcPts = [];
-                        var spanLon = pB[0] - pA[0];
-                        var spanLat = pB[1] - pA[1];
-                        var degDist = Math.sqrt(spanLon * spanLon + spanLat * spanLat);
-                        var liftLat = Math.min(18.0, degDist * 0.22);
-                        var steps = 36;
-                        for (var si = 0; si <= steps; si++) {
-                            var t = si / steps;
-                            var lonPt = pA[0] + spanLon * t;
-                            var latPt = pA[1] + spanLat * t + Math.sin(Math.PI * t) * liftLat;
-                            arcPts.push([lonPt, latPt]);
-                        }
-                        return arcPts;
+                        return { coords: buildParabolicFlightLegs([stA, stB]), stops: [stA, stB] };
                     }
-                    return [pA, pB];
+                    return { coords: [pA, pB], stops: [stA, stB] };
                 })
-                .then(function (coords) {
-                    if (previewRouteLayer) map.removeLayer(previewRouteLayer);
-                    var latLngs = coords.map(function (c) { return [c[1], c[0]]; });
-                    previewRouteLayer = L.polyline(latLngs, { color: strokeColor, weight: 4 }).addTo(map);
-                    map.fitBounds(previewRouteLayer.getBounds(), { padding: [24, 24] });
-
+                .then(function (resObj) {
+                    renderPreviewPolyline(resObj.coords, true);
                     if (sendToAE) {
-                        var payload = getMapcompSettings();
-                        payload.routeName = startQ + "_to_" + endQ;
-                        payload.coordinates = coords;
-                        payload.routeMode = mode;
-                        payload.strokeColor = strokeColor;
-                        payload.duration = duration;
-                        payload.dashed = dashed;
-                        payload.addHeadMarker = addHead;
-                        var headSel = document.getElementById("routeHeadStyleSelect");
-                        payload.headStyle = headSel ? headSel.value : "arrow";
-                        payload.cameraFollowRoute = camFollow;
-                        callHost("drawAnimatedRoute", payload);
+                        dispatchRouteToAE(resObj.coords, resObj.stops, startQ + "_to_" + endQ);
+                    } else {
+                        setStatus("Rota önizlemesi hazır: " + startQ + " → " + endQ);
                     }
                 })
                 .catch(function (err) {
                     setStatus("Route Error: " + err.message, true);
                 });
         }
+
+        // Bind On-Map Route HUD & Tab Multi-Stop Controls
+        var btnToggleRouteOnMap = document.getElementById("btnToggleRouteDrawMode");
+        if (btnToggleRouteOnMap) {
+            btnToggleRouteOnMap.addEventListener("click", function () {
+                setManualRouteMode(!window.__manualRouteMode);
+            });
+        }
+        var btnTabManualRoute = document.getElementById("btnTabStartManualRoute");
+        if (btnTabManualRoute) {
+            btnTabManualRoute.addEventListener("click", function () {
+                setManualRouteMode(!window.__manualRouteMode);
+            });
+        }
+        var btnCloseRh = document.getElementById("btnCloseRouteHud");
+        if (btnCloseRh) {
+            btnCloseRh.addEventListener("click", function () {
+                setManualRouteMode(false);
+                var hud = document.getElementById("manualRouteHud");
+                if (hud && manualWaypoints.length === 0) hud.classList.add("hidden");
+            });
+        }
+        var rhModeBtns = document.querySelectorAll(".gl-rh-mode");
+        for (var rmi = 0; rmi < rhModeBtns.length; rmi++) {
+            rhModeBtns[rmi].addEventListener("click", function () {
+                var m = this.getAttribute("data-rmode") || "driving";
+                syncRouteModeUI(m);
+                if (manualWaypoints.length >= 2) recalcManualRouteGeometry(false);
+            });
+        }
+        var routeModeSelEl = document.getElementById("routeModeSelect");
+        if (routeModeSelEl) {
+            routeModeSelEl.addEventListener("change", function () {
+                syncRouteModeUI(this.value);
+                if (manualWaypoints.length >= 2) recalcManualRouteGeometry(false);
+            });
+        }
+        var routeStrokeEl = document.getElementById("routeStrokeColor");
+        if (routeStrokeEl) {
+            routeStrokeEl.addEventListener("input", function () {
+                if (manualRouteCoords.length >= 2) renderPreviewPolyline(manualRouteCoords, false);
+            });
+        }
+        var routeDashEl = document.getElementById("routeDashedCheck");
+        if (routeDashEl) {
+            routeDashEl.addEventListener("change", function () {
+                if (manualRouteCoords.length >= 2) renderPreviewPolyline(manualRouteCoords, false);
+            });
+        }
+        var btnRhUndo = document.getElementById("btnRouteUndoPoint");
+        if (btnRhUndo) {
+            btnRhUndo.addEventListener("click", function () {
+                if (manualWaypoints.length > 0) removeManualWaypointAt(manualWaypoints.length - 1);
+            });
+        }
+        var btnRhRev = document.getElementById("btnRouteReverse");
+        if (btnRhRev) {
+            btnRhRev.addEventListener("click", function () {
+                if (manualWaypoints.length >= 2) {
+                    manualWaypoints.reverse();
+                    rebuildManualWaypointMarkers();
+                    recalcManualRouteGeometry(false);
+                }
+            });
+        }
+        var btnSwapAB = document.getElementById("btnSwapRouteAB");
+        if (btnSwapAB) {
+            btnSwapAB.addEventListener("click", function () {
+                if (manualWaypoints.length >= 2) {
+                    manualWaypoints.reverse();
+                    rebuildManualWaypointMarkers();
+                    recalcManualRouteGeometry(false);
+                } else {
+                    var aEl = document.getElementById("routeStartInput");
+                    var bEl = document.getElementById("routeEndInput");
+                    if (aEl && bEl) {
+                        var tmp = aEl.value;
+                        aEl.value = bEl.value;
+                        bEl.value = tmp;
+                        runRouteConnect(false);
+                    }
+                }
+            });
+        }
+        var btnRhClear = document.getElementById("btnRouteClearPoints");
+        if (btnRhClear) {
+            btnRhClear.addEventListener("click", function () {
+                clearAllManualWaypoints();
+                setStatus("Tüm rota durakları temizlendi.");
+            });
+        }
+        var btnRhDraw = document.getElementById("btnRouteDrawToAE");
+        if (btnRhDraw) {
+            btnRhDraw.addEventListener("click", function () {
+                runRouteConnect(true);
+            });
+        }
+
+        // Prevent clicks/scrolls inside floating Route HUD from triggering map clicks underneath!
+        var hudRootEl = document.getElementById("manualRouteHud");
+        if (hudRootEl && typeof L !== "undefined" && L.DomEvent) {
+            try {
+                if (L.DomEvent.disableClickPropagation) L.DomEvent.disableClickPropagation(hudRootEl);
+                if (L.DomEvent.disableScrollPropagation) L.DomEvent.disableScrollPropagation(hudRootEl);
+            } catch (eDomStop) {}
+        }
+
+        function searchRouteStopCandidates(rawQ) {
+            var q = (rawQ || "").trim();
+            if (!q) return Promise.resolve([]);
+            var out = [];
+            var seenKeys = {};
+
+            function pushCand(item) {
+                if (!item || isNaN(item.lat) || isNaN(item.lon)) return;
+                var k = item.lat.toFixed(3) + "_" + item.lon.toFixed(3) + "_" + stripTurkishAndDiacritics(item.name || "");
+                if (seenKeys[k]) return;
+                seenKeys[k] = true;
+                out.push(item);
+            }
+
+            // 1. Direct coordinate / DMS / Google Maps URL check
+            var coordHit = parseAnyCoordinateString(q);
+            if (coordHit) {
+                pushCand({
+                    name: coordHit.name,
+                    subtitle: "Enlem/Boylam Koordinatı (" + coordHit.lat.toFixed(5) + ", " + coordHit.lon.toFixed(5) + ")",
+                    badge: "Koordinat",
+                    isCoord: true,
+                    lat: coordHit.lat,
+                    lon: coordHit.lon
+                });
+                return Promise.resolve(out);
+            }
+
+            // 2. Instant offline 81 Turkish Provinces + World Cities prefix/substring match
+            var qNorm = stripTurkishAndDiacritics(q);
+            if (qNorm.length >= 2 && typeof COPILOT_KNOWLEDGE !== "undefined" && COPILOT_KNOWLEDGE.places) {
+                for (var pk in COPILOT_KNOWLEDGE.places) {
+                    var pkNorm = stripTurkishAndDiacritics(pk);
+                    var plObj = COPILOT_KNOWLEDGE.places[pk];
+                    if (pkNorm.indexOf(qNorm) === 0 || stripTurkishAndDiacritics(plObj.name).indexOf(qNorm) === 0) {
+                        pushCand({
+                            name: plObj.name,
+                            subtitle: plObj.lat.toFixed(3) + "°N, " + plObj.lon.toFixed(3) + "°E",
+                            badge: "Şehir / Bölge",
+                            isCoord: false,
+                            lat: plObj.lat,
+                            lon: plObj.lon
+                        });
+                        if (out.length >= 3) break;
+                    }
+                }
+            }
+
+            // 3. Live MapTiler + Unbiased Nominatim (importance-ranked!) + Photon search for districts, streets, airports & POIs!
+            var nomGlobalUrl = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=" + encodeURIComponent(q);
+            var reqs = [
+                searchPhotonPOI(q).catch(function () { return []; }),
+                fetch(nomGlobalUrl, { headers: { "Accept-Language": (currentLang || "tr") + ",en" } })
+                    .then(function (r) { return r.ok ? r.json() : []; })
+                    .catch(function () { return []; })
+            ];
+            if (maptilerApiKey) {
+                reqs.push(searchMapTilerGeocoding(q).catch(function () { return []; }));
+            }
+
+            return Promise.all(reqs).then(function (resLists) {
+                var phArr = resLists[0] || [];
+                var nomArr = resLists[1] || [];
+                var mtArr = resLists[2] || [];
+
+                function ingestItem(it, defaultBadge) {
+                    if (!it || !it.display_name) return;
+                    var rawDisp = String(it.display_name).replace(/^\[MapTiler\]\s*/i, "");
+                    var tagMatch = rawDisp.match(/\[([^\]]+)\]\s*$/);
+                    var rawTag = tagMatch ? tagMatch[1].toLowerCase() : (it.addresstype || it.type || "");
+                    rawDisp = rawDisp.replace(/\s*\[[^\]]+\]\s*$/, "");
+                    var parts = rawDisp.split(",");
+                    var title = (parts[0] || q).split("(")[0].trim();
+                    var sub = rawDisp.substring(title.length).replace(/^[,\s()]+|[)\s]+$/g, "");
+                    var badge = defaultBadge || "Konum";
+                    if (/country|ülke/i.test(rawTag)) badge = "Ülke";
+                    else if (/state|province|region/i.test(rawTag)) badge = "İl / Eyalet";
+                    else if (/city|town|district|county|municipality|borough/i.test(rawTag)) badge = "İlçe / Şehir";
+                    else if (/suburb|neighbourhood|quarter|village/i.test(rawTag)) badge = "Mahalle / Semt";
+                    else if (/aerodrome|airport/i.test(rawTag)) badge = "Havalimanı";
+                    else if (/road|street|highway|motorway/i.test(rawTag)) badge = "Cadde / Yol";
+                    pushCand({
+                        name: title,
+                        subtitle: sub || (parseFloat(it.lat).toFixed(4) + ", " + parseFloat(it.lon).toFixed(4)),
+                        badge: badge,
+                        isCoord: false,
+                        lat: parseFloat(it.lat),
+                        lon: parseFloat(it.lon)
+                    });
+                }
+
+                mtArr.forEach(function (x) { ingestItem(x, "MapTiler"); });
+                nomArr.forEach(function (x) { ingestItem(x, "OSM"); });
+                phArr.forEach(function (x) { ingestItem(x, "Mekan"); });
+
+                return out.slice(0, 7);
+            });
+        }
+
+        function resolveSingleStopFreeText(qText) {
+            var coordHit = parseAnyCoordinateString(qText);
+            if (coordHit) {
+                return Promise.resolve({ lat: coordHit.lat, lon: coordHit.lon, name: null, isCoord: true });
+            }
+            return searchRouteStopCandidates(qText).then(function (list) {
+                if (list && list.length > 0) {
+                    return { lat: list[0].lat, lon: list[0].lon, name: list[0].name, isCoord: !!list[0].isCoord };
+                }
+                if (typeof resolveAnyPlaceDynamic === "function") {
+                    return resolveAnyPlaceDynamic(qText);
+                }
+                return null;
+            });
+        }
+
+        async function submitManualStopFromInput(inpEl, dropdownEl) {
+            if (!inpEl) return;
+            var rawVal = inpEl.value.trim();
+            if (!rawVal) return;
+            if (dropdownEl) dropdownEl.classList.add("hidden");
+            var hud = document.getElementById("manualRouteHud");
+            if (hud) hud.classList.remove("hidden");
+
+            // Support multi-stop chain entry e.g. "Ankara -> Bolu -> Kadıköy" or "39.92, 32.85 -> 41.01, 28.97"
+            var segments = rawVal.indexOf("->") !== -1 || rawVal.indexOf("→") !== -1
+                ? rawVal.split(/\s*(?:->|→)\s*/).filter(Boolean)
+                : [rawVal];
+
+            setStatus("Durak konumu çözümleniyor: " + rawVal + "...");
+            var addedAny = false;
+            for (var si = 0; si < segments.length; si++) {
+                var pl = await resolveSingleStopFreeText(segments[si]);
+                if (pl && !isNaN(pl.lat) && !isNaN(pl.lon)) {
+                    // Pass null label for raw coordinates so reverseNameManualWaypoint fills street/district automatically!
+                    addManualRouteWaypoint(pl.lat, pl.lon, pl.isCoord ? null : (pl.name || segments[si]), si === segments.length - 1);
+                    addedAny = true;
+                }
+            }
+            if (addedAny) {
+                inpEl.value = "";
+            } else {
+                setStatus("Konum veya koordinat bulunamadı: " + rawVal, true);
+            }
+        }
+
+        function bindRouteStopAutocomplete(inpId, dropId, modeType) {
+            var inp = document.getElementById(inpId);
+            var drop = document.getElementById(dropId);
+            if (!inp || !drop) return;
+            var debounceTimer = null;
+            var currentItems = [];
+            var activeIdx = -1;
+
+            function hideDrop() {
+                drop.classList.add("hidden");
+                activeIdx = -1;
+            }
+
+            function selectCandidate(cand) {
+                hideDrop();
+                if (modeType === "add_waypoint") {
+                    inp.value = "";
+                    var hud = document.getElementById("manualRouteHud");
+                    if (hud) hud.classList.remove("hidden");
+                    addManualRouteWaypoint(cand.lat, cand.lon, cand.isCoord ? null : cand.name, true);
+                } else {
+                    inp.value = cand.name;
+                    inp.__pickedGeo = { queryVal: cand.name, name: cand.name, lat: cand.lat, lon: cand.lon };
+                    runRouteConnect(false);
+                }
+            }
+
+            function renderCandidates(items) {
+                currentItems = items || [];
+                activeIdx = -1;
+                drop.innerHTML = "";
+                if (!currentItems.length) {
+                    hideDrop();
+                    return;
+                }
+                currentItems.forEach(function (cand, idx) {
+                    var row = document.createElement("div");
+                    row.className = "gl-route-ac-item";
+                    row.innerHTML =
+                        '<div class="gl-route-ac-main">' +
+                            '<span class="gl-route-ac-title">' + escapeHtml(cand.name) + '</span>' +
+                            '<span class="gl-route-ac-sub">' + escapeHtml(cand.subtitle || "") + '</span>' +
+                        '</div>' +
+                        '<span class="gl-route-ac-badge' + (cand.isCoord ? ' is-coord' : '') + '">' + escapeHtml(cand.badge || "Seç") + '</span>';
+                    row.addEventListener("mousedown", function (ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        selectCandidate(cand);
+                    });
+                    row.addEventListener("mouseenter", function () {
+                        activeIdx = idx;
+                    });
+                    drop.appendChild(row);
+                });
+                drop.classList.remove("hidden");
+            }
+
+            inp.addEventListener("input", function () {
+                var val = inp.value.trim();
+                if (debounceTimer) clearTimeout(debounceTimer);
+                if (val.length < 2) {
+                    hideDrop();
+                    return;
+                }
+                debounceTimer = setTimeout(function () {
+                    searchRouteStopCandidates(val).then(function (items) {
+                        if (document.activeElement === inp && inp.value.trim() === val) {
+                            renderCandidates(items);
+                        }
+                    });
+                }, 200);
+            });
+
+            inp.addEventListener("keydown", function (ev) {
+                var rows = drop.querySelectorAll(".gl-route-ac-item");
+                if (!drop.classList.contains("hidden") && rows.length > 0) {
+                    if (ev.key === "ArrowDown") {
+                        ev.preventDefault();
+                        activeIdx = (activeIdx + 1) % rows.length;
+                        for (var r1 = 0; r1 < rows.length; r1++) rows[r1].classList.toggle("active", r1 === activeIdx);
+                        return;
+                    }
+                    if (ev.key === "ArrowUp") {
+                        ev.preventDefault();
+                        activeIdx = (activeIdx <= 0) ? (rows.length - 1) : (activeIdx - 1);
+                        for (var r2 = 0; r2 < rows.length; r2++) rows[r2].classList.toggle("active", r2 === activeIdx);
+                        return;
+                    }
+                    if (ev.key === "Enter" && activeIdx >= 0 && currentItems[activeIdx]) {
+                        ev.preventDefault();
+                        selectCandidate(currentItems[activeIdx]);
+                        return;
+                    }
+                }
+                if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    hideDrop();
+                    if (modeType === "add_waypoint") {
+                        submitManualStopFromInput(inp, drop);
+                    } else {
+                        runRouteConnect(false);
+                    }
+                } else if (ev.key === "Escape") {
+                    ev.stopPropagation();
+                    hideDrop();
+                }
+            });
+
+            inp.addEventListener("blur", function () {
+                setTimeout(hideDrop, 160);
+            });
+        }
+
+        // Bind autocomplete + coordinate picker to HUD input, Tab Stop input, and Origin/Destination inputs!
+        bindRouteStopAutocomplete("inpHudRouteStop", "hudRouteAutocomplete", "add_waypoint");
+        bindRouteStopAutocomplete("inpAddManualStopText", "tabRouteAutocomplete", "add_waypoint");
+        bindRouteStopAutocomplete("routeStartInput", "routeStartAutocomplete", "endpoint");
+        bindRouteStopAutocomplete("routeEndInput", "routeEndAutocomplete", "endpoint");
+
+        var btnHudAddStop = document.getElementById("btnHudAddRouteStop");
+        if (btnHudAddStop) {
+            btnHudAddStop.addEventListener("click", function () {
+                submitManualStopFromInput(document.getElementById("inpHudRouteStop"), document.getElementById("hudRouteAutocomplete"));
+            });
+        }
+        var btnAddStopTxt = document.getElementById("btnAddManualStopText");
+        if (btnAddStopTxt) {
+            btnAddStopTxt.addEventListener("click", function () {
+                submitManualStopFromInput(document.getElementById("inpAddManualStopText"), document.getElementById("tabRouteAutocomplete"));
+            });
+        }
+        document.addEventListener("keydown", function (ev) {
+            if (ev.key === "Escape" && window.__manualRouteMode) {
+                setManualRouteMode(false);
+            }
+        });
 
         // Choropleth Mapcomp & Time-Series Stagger Bindings
         function interpolateHex(c1, c2, t) {
@@ -5124,7 +6212,33 @@
             "amerika": { name: "Amerika", lat: 37.0902, lon: -95.7129, zoom: 4.5, preset: "United States" },
             "abd": { name: "ABD", lat: 37.0902, lon: -95.7129, zoom: 4.5, preset: "United States" },
             "japan": { name: "Japonya", lat: 36.2048, lon: 138.2529, zoom: 6.0, preset: "Japan" },
-            "japonya": { name: "Japonya", lat: 36.2048, lon: 138.2529, zoom: 6.0, preset: "Japan" }
+            "japonya": { name: "Japonya", lat: 36.2048, lon: 138.2529, zoom: 6.0, preset: "Japan" },
+            "londra": { name: "Londra", lat: 51.5074, lon: -0.1278, zoom: 9.5, preset: null },
+            "london": { name: "Londra", lat: 51.5074, lon: -0.1278, zoom: 9.5, preset: null },
+            "paris": { name: "Paris", lat: 48.8566, lon: 2.3522, zoom: 9.5, preset: null },
+            "berlin": { name: "Berlin", lat: 52.5200, lon: 13.4050, zoom: 9.5, preset: null },
+            "atina": { name: "Atina", lat: 37.9838, lon: 23.7275, zoom: 9.5, preset: null },
+            "şam": { name: "Şam", lat: 33.5138, lon: 36.2765, zoom: 9.5, preset: null },
+            "halep": { name: "Halep", lat: 36.2021, lon: 37.1343, zoom: 9.5, preset: null },
+            "bağdat": { name: "Bağdat", lat: 33.3152, lon: 44.3661, zoom: 9.5, preset: null },
+            "tahran": { name: "Tahran", lat: 35.6892, lon: 51.3890, zoom: 9.5, preset: null },
+            "bakü": { name: "Bakü", lat: 40.4093, lon: 49.8671, zoom: 9.5, preset: null },
+            "kahire": { name: "Kahire", lat: 30.0444, lon: 31.2357, zoom: 9.5, preset: null },
+            "moskova": { name: "Moskova", lat: 55.7558, lon: 37.6173, zoom: 9.0, preset: null },
+            "kiev": { name: "Kiev", lat: 50.4501, lon: 30.5234, zoom: 9.0, preset: null },
+            "roma": { name: "Roma", lat: 41.9028, lon: 12.4964, zoom: 9.5, preset: null },
+            "madrid": { name: "Madrid", lat: 40.4168, lon: -3.7038, zoom: 9.5, preset: null },
+            "viyana": { name: "Viyana", lat: 48.2082, lon: 16.3738, zoom: 9.5, preset: null },
+            "münih": { name: "Münih", lat: 48.1351, lon: 11.5820, zoom: 9.5, preset: null },
+            "brüksel": { name: "Brüksel", lat: 50.8503, lon: 4.3517, zoom: 9.5, preset: null },
+            "amsterdam": { name: "Amsterdam", lat: 52.3676, lon: 4.9041, zoom: 9.5, preset: null },
+            "new york": { name: "New York", lat: 40.7128, lon: -74.0060, zoom: 9.5, preset: null },
+            "washington": { name: "Washington", lat: 38.9072, lon: -77.0369, zoom: 9.5, preset: null },
+            "pekin": { name: "Pekin", lat: 39.9042, lon: 116.4074, zoom: 9.0, preset: null },
+            "tokyo": { name: "Tokyo", lat: 35.6762, lon: 139.6503, zoom: 9.5, preset: null },
+            "seul": { name: "Seul", lat: 37.5665, lon: 126.9780, zoom: 9.5, preset: null },
+            "lefkoşa": { name: "Lefkoşa", lat: 35.1856, lon: 33.3823, zoom: 10.0, preset: null },
+            "kıbrıs": { name: "Kıbrıs", lat: 35.1264, lon: 33.4299, zoom: 8.0, preset: null }
         }
     };
 
@@ -5242,6 +6356,55 @@
                 }
             });
         }
+
+        // Optional Gemini / OpenAI API Key Drawer Bindings
+        var savedAiKey = "";
+        try { savedAiKey = localStorage.getItem("geomotion_copilot_ai_key") || ""; } catch (e) {}
+        function syncCopilotAiBadge() {
+            var btnAi = document.getElementById("btnToggleCopilotAiKey");
+            var inpAi = document.getElementById("inpCopilotAiKey");
+            if (inpAi && savedAiKey && !inpAi.value) inpAi.value = savedAiKey;
+            if (btnAi) {
+                var isGem = savedAiKey.indexOf("AIza") === 0;
+                var isOai = savedAiKey.indexOf("sk-") === 0;
+                btnAi.textContent = isGem ? "🧠 AI: Gemini Aktif" : (isOai ? "🧠 AI: OpenAI Aktif" : "🧠 AI: Akıllı NLP");
+                btnAi.classList.toggle("has-ai-key", !!savedAiKey);
+            }
+        }
+        syncCopilotAiBadge();
+
+        var btnToggleAiKey = document.getElementById("btnToggleCopilotAiKey");
+        if (btnToggleAiKey) {
+            btnToggleAiKey.addEventListener("click", function () {
+                var drw = document.getElementById("copilotAiKeyDrawer");
+                if (drw) drw.classList.toggle("hidden");
+            });
+        }
+
+        var btnSaveAiKey = document.getElementById("btnSaveCopilotAiKey");
+        if (btnSaveAiKey) {
+            btnSaveAiKey.addEventListener("click", function () {
+                var inpAi = document.getElementById("inpCopilotAiKey");
+                savedAiKey = inpAi ? inpAi.value.trim() : "";
+                try { localStorage.setItem("geomotion_copilot_ai_key", savedAiKey); } catch (e) {}
+                syncCopilotAiBadge();
+                var drw = document.getElementById("copilotAiKeyDrawer");
+                if (drw) drw.classList.add("hidden");
+                setStatus(savedAiKey ? "🧠 GeoCopilot Yapay Zeka API anahtarı kaydedildi!" : "GeoCopilot yerleşik ücretsiz NLP moduna alındı.");
+            });
+        }
+
+        var btnGetGemini = document.getElementById("btnGetFreeGeminiKey");
+        if (btnGetGemini) {
+            btnGetGemini.addEventListener("click", function () {
+                var url = "https://aistudio.google.com/app/apikey";
+                if (window.cep && window.cep.util && window.cep.util.openURLInDefaultBrowser) {
+                    window.cep.util.openURLInDefaultBrowser(url);
+                } else {
+                    window.open(url, "_blank");
+                }
+            });
+        }
     }
 
     function executeCopilotInput() {
@@ -5262,15 +6425,667 @@
         return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
-    function resolveLocation(word) {
-        if (!word) return null;
-        var clean = word.toLowerCase().trim().replace(/['".,!?:;()]/g, "");
+    var copilotGeoCache = {};
+
+    // Complete 81 Provinces of Türkiye + Common Aliases (0ms deterministic offline lookup + typo-tolerant fuzzy matching!)
+    var TR_81_PROVINCES_RAW = [
+        ["Adana", 37.0000, 35.3213], ["Adıyaman", 37.7648, 38.2786], ["Afyonkarahisar", 38.7507, 30.5567], ["Afyon", 38.7507, 30.5567],
+        ["Ağrı", 39.7191, 43.0503], ["Aksaray", 38.3687, 34.0370], ["Amasya", 40.6499, 35.8353], ["Ankara", 39.9255, 32.8663],
+        ["Antalya", 36.8969, 30.7133], ["Ardahan", 41.1105, 42.7022], ["Artvin", 41.1828, 41.8183], ["Aydın", 37.8560, 27.8416],
+        ["Balıkesir", 39.6484, 27.8826], ["Bartın", 41.6344, 32.3375], ["Batman", 37.8812, 41.1351], ["Bayburt", 40.2552, 40.2249],
+        ["Bilecik", 40.1451, 29.9799], ["Bingöl", 38.8854, 40.4966], ["Bitlis", 38.4006, 42.1095], ["Bolu", 40.7350, 31.6082],
+        ["Burdur", 37.7203, 30.2908], ["Bursa", 40.1885, 29.0610], ["Çanakkale", 40.1553, 26.4142], ["Çankırı", 40.6013, 33.6134],
+        ["Çorum", 40.5506, 34.9556], ["Denizli", 37.7765, 29.0864], ["Diyarbakır", 37.9144, 40.2306], ["Düzce", 40.8438, 31.1565],
+        ["Edirne", 41.6771, 26.5557], ["Elazığ", 38.6810, 39.2264], ["Erzincan", 39.7500, 39.5000], ["Erzurum", 39.9043, 41.2679],
+        ["Eskişehir", 39.7767, 30.5206], ["Gaziantep", 37.0662, 37.3833], ["Antep", 37.0662, 37.3833], ["Giresun", 40.9128, 38.3895],
+        ["Gümüşhane", 40.4603, 39.4814], ["Hakkari", 37.5833, 43.7333], ["Hatay", 36.2028, 36.1606], ["Antakya", 36.2028, 36.1606],
+        ["Iğdır", 39.9237, 44.0450], ["Isparta", 37.7648, 30.5566], ["İstanbul", 41.0082, 28.9784], ["İzmir", 38.4237, 27.1428],
+        ["Kahramanmaraş", 37.5858, 36.9371], ["Maraş", 37.5858, 36.9371], ["Karabük", 41.2061, 32.6204], ["Karaman", 37.1759, 33.2287],
+        ["Kars", 40.6013, 43.0975], ["Kastamonu", 41.3887, 33.7827], ["Kayseri", 38.7312, 35.4787], ["Kırıkkale", 39.8468, 33.5153],
+        ["Kırklareli", 41.7333, 27.2167], ["Kırşehir", 39.1425, 34.1709], ["Kilis", 36.7184, 37.1212], ["Kocaeli", 40.7654, 29.9408],
+        ["İzmit", 40.7654, 29.9408], ["Konya", 37.8746, 32.4932], ["Kütahya", 39.4167, 29.9833], ["Malatya", 38.3552, 38.3095],
+        ["Manisa", 38.6191, 27.4289], ["Mardin", 37.3212, 40.7245], ["Mersin", 36.8121, 34.6415], ["İçel", 36.8121, 34.6415],
+        ["Muğla", 37.2153, 28.3636], ["Muş", 38.9462, 41.7539], ["Nevşehir", 38.6244, 34.7144], ["Niğde", 37.9667, 34.6833],
+        ["Ordu", 40.9839, 37.8764], ["Osmaniye", 37.0742, 36.2478], ["Rize", 41.0201, 40.5234], ["Sakarya", 40.7569, 30.3783],
+        ["Adapazarı", 40.7569, 30.3783], ["Samsun", 41.2867, 36.3300], ["Siirt", 37.9333, 41.9500], ["Sinop", 42.0231, 35.1531],
+        ["Sivas", 39.7477, 37.0179], ["Şanlıurfa", 37.1591, 38.7969], ["Urfa", 37.1591, 38.7969], ["Şırnak", 37.5164, 42.4611],
+        ["Tekirdağ", 40.9833, 27.5167], ["Tokat", 40.3167, 36.5500], ["Trabzon", 41.0027, 39.7168], ["Tunceli", 39.1079, 39.5401],
+        ["Uşak", 38.6823, 29.4082], ["Van", 38.4891, 43.4089], ["Yalova", 40.6500, 29.2667], ["Yozgat", 39.8181, 34.8147],
+        ["Zonguldak", 41.4564, 31.7987]
+    ];
+    for (var tpi = 0; tpi < TR_81_PROVINCES_RAW.length; tpi++) {
+        var tpRow = TR_81_PROVINCES_RAW[tpi];
+        var tpKey = stripTurkishAndDiacritics(tpRow[0]);
+        if (!COPILOT_KNOWLEDGE.places[tpKey]) {
+            COPILOT_KNOWLEDGE.places[tpKey] = { name: tpRow[0], lat: tpRow[1], lon: tpRow[2], zoom: 9.5, preset: null };
+        }
+    }
+
+    function damerauLevenshtein(a, b) {
+        var la = a.length, lb = b.length;
+        if (!la) return lb;
+        if (!lb) return la;
+        var dp = [];
+        for (var i = 0; i <= la; i++) {
+            dp[i] = [i];
+        }
+        for (var j = 0; j <= lb; j++) {
+            dp[0][j] = j;
+        }
+        for (var r = 1; r <= la; r++) {
+            for (var c = 1; c <= lb; c++) {
+                var cost = (a.charAt(r - 1) === b.charAt(c - 1)) ? 0 : 1;
+                dp[r][c] = Math.min(
+                    dp[r - 1][c] + 1,
+                    dp[r][c - 1] + 1,
+                    dp[r - 1][c - 1] + cost
+                );
+                if (r > 1 && c > 1 && a.charAt(r - 1) === b.charAt(c - 2) && a.charAt(r - 2) === b.charAt(c - 1)) {
+                    dp[r][c] = Math.min(dp[r][c], dp[r - 2][c - 2] + cost);
+                }
+            }
+        }
+        return dp[la][lb];
+    }
+
+    function fuzzyFindKnownPlace(rawWord) {
+        if (!rawWord) return null;
+        var norm = stripTurkishAndDiacritics(rawWord);
+        if (norm.length < 2) return null;
+
+        // 1. Exact normalized match
         for (var k in COPILOT_KNOWLEDGE.places) {
-            if (clean.indexOf(k) !== -1 || k.indexOf(clean) !== -1) {
+            if (stripTurkishAndDiacritics(k) === norm) {
                 return COPILOT_KNOWLEDGE.places[k];
             }
         }
+        if (CLEAN_COUNTRIES_DB) {
+            var exactC = findCleanCountry(rawWord, CLEAN_COUNTRIES_DB);
+            if (exactC) return { name: exactC.name, lat: exactC.lat || 0, lon: exactC.lon || 0, zoom: 5.8 };
+        }
+
+        // 2. Typo-tolerant match for 5+ character city/country names (e.g. "anakara" -> Ankara, "istanbu" -> İstanbul)
+        if (norm.length >= 5) {
+            var maxDist = norm.length >= 7 ? 2 : 1;
+            var bestPlace = null;
+            var bestDist = maxDist + 1;
+            for (var fk in COPILOT_KNOWLEDGE.places) {
+                var fkNorm = stripTurkishAndDiacritics(fk);
+                if (fkNorm.length < 5 || Math.abs(fkNorm.length - norm.length) > maxDist) continue;
+                // Require matching first letter so unrelated cities don't cross-match
+                if (fkNorm.charAt(0) !== norm.charAt(0)) continue;
+                var d = damerauLevenshtein(norm, fkNorm);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestPlace = COPILOT_KNOWLEDGE.places[fk];
+                }
+            }
+            if (bestPlace) return bestPlace;
+        }
         return null;
+    }
+
+    function normalizeCopilotPromptText(rawPrompt) {
+        var s = String(rawPrompt || "");
+        // Fix common spacebar-shift typo before "otoyol" / "oto yol" (e.g. "istanbu loto yolunu" -> "istanbul otoyolunu")
+        s = s.replace(/([A-Za-zÇĞİÖŞÜçğıöşü]{3,})\s+l(oto\s*yol\w*)/gi, "$1l $2");
+        // Merge split compound road keywords: "oto yolunu" -> "otoyolunu", "kara yolu" -> "karayolu", "hava yolu" -> "havayolu"
+        s = s.replace(/\boto\s+yol(\w*)/gi, "otoyol$1");
+        s = s.replace(/\bkara\s+yol(\w*)/gi, "karayol$1");
+        s = s.replace(/\bhava\s+yol(\w*)/gi, "havayol$1");
+        return s;
+    }
+
+    var COPILOT_TRAILING_STOP_NOISE_RE = /\b(?:otoyol\w*|karayol\w*|havayol\w*|yol(?:u|unu|unda|undan|a|lar\w*)?\b|uçuş\w*|ucus\w*|uçak\w*|hava\b|düz\b|kavis\w*|çizgi\w*|cizgi\w*|rota\w*|güzergah\w*|guzergah\w*|koridor\w*|bağla\w*|bagla\w*|hat(?:tı\w*|ti\w*)?\b|temsil\b|eden\b|göster\w*|goster\w*|shape\b|layer\w*|katman\w*|vektör\w*|vektor\w*|animasyon\w*|hazırla\w*|oluştur\w*|çiz\w*|ciz\w*|yap\w*|ekle\w*|kırmızı|mavi|sarı|yeşil|mor|turuncu|beyaz|kesikli|noktalı|kamera\w*|takip|etsin|aras\w*).*$/i;
+
+    function cleanTurkishPlaceToken(raw) {
+        if (!raw) return "";
+        var s = normalizeCopilotPromptText(raw)
+            .replace(/^[\s,.;:!?'"()\[\]\-–—>→]+|[\s,.;:!?'"()\[\]\-–—>→]+$/g, "")
+            .replace(COPILOT_TRAILING_STOP_NOISE_RE, "")
+            .trim();
+        // Strip apostrophe Turkish case suffixes: Ankara'dan -> Ankara, İstanbul'a -> İstanbul, İzmir'in -> İzmir
+        s = s.replace(/['’`](?:dan|den|tan|ten|ndan|nden|ya|ye|na|ne|da|de|ta|te|nda|nde|nın|nin|nun|nün|ın|in|un|ün|a|e|ı|i|u|ü|y[ıiuü])\b/gi, "");
+        // Strip trailing geo-helper nouns (with any Turkish case suffix)
+        s = s.replace(/\s+(?:aras\w*|üzerinden|boyunca|istikamet\w*|yönün\w*|doğru|şehri\w*|ili\w*|ülkesi\w*|bölgesi\w*|sınır\w*|haritas\w*|merkezi\w*)$/gi, "").trim();
+        return s;
+    }
+
+    function stripUnapostrophedTurkishCase(word) {
+        // e.g. "ankaradan" -> "ankara", "istanbula" -> "istanbul", "gaziantepten" -> "gaziantep"
+        var m = word.match(/^(.{3,}?)(dan|den|tan|ten|ndan|nden|ya|ye|da|de|ta|te)$/i);
+        if (m) return m[1];
+        var m2 = word.match(/^(.{4,}?)(a|e)$/i);
+        if (m2) return m2[1];
+        return word;
+    }
+
+    async function resolveAnyPlaceDynamic(rawCandidate) {
+        var cleaned = cleanTurkishPlaceToken(rawCandidate);
+        if (!cleaned || cleaned.length < 2) return null;
+        var normKey = stripTurkishAndDiacritics(cleaned);
+        if (copilotGeoCache[normKey]) return copilotGeoCache[normKey];
+
+        // 1. Check built-in 81 Turkish Provinces + World Cities + Clean Countries (with typo-tolerant fuzzy matching!)
+        var candidates = [cleaned, stripUnapostrophedTurkishCase(cleaned)];
+        for (var ci = 0; ci < candidates.length; ci++) {
+            var known = fuzzyFindKnownPlace(candidates[ci]);
+            if (known) {
+                copilotGeoCache[normKey] = known;
+                return known;
+            }
+        }
+
+        // 2. Live Global Place Geocoding (Connected MapTiler API + Nominatim + Photon, strictly ranking Cities/Regions over Shops/Buildings!)
+        for (var qIdx = 0; qIdx < candidates.length; qIdx++) {
+            var qStr = candidates[qIdx];
+            try {
+                var phUrl = "https://photon.komoot.io/api/?q=" + encodeURIComponent(qStr) + "&limit=8";
+                var nomUrl = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&q=" + encodeURIComponent(qStr);
+                var reqs = [
+                    fetch(phUrl).then(function (r) { return r.ok ? r.json() : { features: [] }; }).catch(function () { return { features: [] }; }),
+                    fetch(nomUrl, { headers: { "Accept-Language": (currentLang || "tr") + ",en" } }).then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
+                ];
+                if (maptilerApiKey) {
+                    var mtUrl = "https://api.maptiler.com/geocoding/" + encodeURIComponent(qStr) +
+                        ".json?key=" + encodeURIComponent(maptilerApiKey) +
+                        "&types=country,region,subregion,county,municipality,locality,place&fuzzyMatch=true&limit=5&language=tr,en";
+                    reqs.push(fetch(mtUrl).then(function (r) { return r.ok ? r.json() : { features: [] }; }).catch(function () { return { features: [] }; }));
+                }
+
+                var resultsAll = await Promise.all(reqs);
+                var scored = [];
+                var qNorm = stripTurkishAndDiacritics(qStr);
+
+                // A) Score Connected MapTiler Geocoder (typo-tolerant & administrative-filtered!)
+                var mtFeats = (resultsAll[2] && resultsAll[2].features) || [];
+                for (var mi = 0; mi < mtFeats.length; mi++) {
+                    var mf = mtFeats[mi];
+                    var mc = mf.center || (mf.geometry && mf.geometry.coordinates) || [];
+                    if (mc.length < 2) continue;
+                    var pTypes = (mf.place_type || []).join(",");
+                    var mSc = 82;
+                    if (pTypes.indexOf("country") !== -1) mSc = 102;
+                    else if (pTypes.indexOf("region") !== -1 || pTypes.indexOf("subregion") !== -1) mSc = 95;
+                    else if (pTypes.indexOf("municipality") !== -1 || pTypes.indexOf("county") !== -1) mSc = 93;
+                    var mTitle = String(mf.text || mf.place_name || qStr).split(",")[0].split("(")[0].trim();
+                    if (stripTurkishAndDiacritics(mTitle) === qNorm) mSc += 15;
+                    scored.push({
+                        score: mSc,
+                        name: mTitle,
+                        lat: parseFloat(mc[1]),
+                        lon: parseFloat(mc[0]),
+                        zoom: (pTypes.indexOf("country") !== -1) ? 5.8 : (pTypes.indexOf("region") !== -1 ? 8.5 : 9.8)
+                    });
+                }
+
+                // B) Score Nominatim results
+                var nomArr = resultsAll[1] || [];
+                for (var ni = 0; ni < nomArr.length; ni++) {
+                    var nIt = nomArr[ni];
+                    var at = String(nIt.addresstype || nIt.type || "").toLowerCase();
+                    var nCls = String(nIt.class || "").toLowerCase();
+                    var sc = 45;
+                    if (at === "country") sc = 100;
+                    else if (at === "state" || at === "province" || at === "region") sc = 92;
+                    else if (at === "city" || at === "town" || at === "municipality") sc = 90;
+                    else if (at === "district" || at === "suburb" || at === "village" || at === "county") sc = 78;
+                    else if (nCls === "boundary" || nCls === "place") sc = 75;
+                    else if (nCls === "amenity" || nCls === "shop" || nCls === "building" || nCls === "office" || nCls === "highway") sc = 5;
+                    var nTitle = (nIt.name || (nIt.display_name || "").split(",")[0] || qStr).split("(")[0].trim();
+                    if (stripTurkishAndDiacritics(nTitle) === qNorm) sc += 15;
+                    scored.push({
+                        score: sc,
+                        name: nTitle,
+                        lat: parseFloat(nIt.lat),
+                        lon: parseFloat(nIt.lon),
+                        zoom: (at === "country") ? 5.8 : ((at === "province" || at === "state") ? 8.5 : 9.8)
+                    });
+                }
+
+                // C) Score Photon results (strictly penalizing commercial buildings/shops like "Otoyol Yönetim Merkezi" or "Loto Bayi"!)
+                var phFeats = (resultsAll[0] && resultsAll[0].features) || [];
+                for (var pi = 0; pi < phFeats.length; pi++) {
+                    var pf = phFeats[pi];
+                    var pp = pf.properties || {};
+                    var coords = (pf.geometry && pf.geometry.coordinates) || [];
+                    if (coords.length < 2) continue;
+                    var osmK = String(pp.osm_key || "").toLowerCase();
+                    var osmV = String(pp.osm_value || pp.type || "").toLowerCase();
+                    var pSc = 35;
+                    if (osmV === "country") pSc = 98;
+                    else if (osmV === "state" || osmV === "province" || osmV === "region") pSc = 88;
+                    else if (osmV === "city" || osmV === "town" || osmV === "municipality") pSc = 86;
+                    else if (osmV === "district" || osmV === "county" || osmV === "suburb" || osmV === "village") pSc = 72;
+                    else if (osmK === "place" || osmK === "boundary") pSc = 70;
+                    else if (osmK === "building" || osmK === "shop" || osmK === "amenity" || osmK === "office" || osmK === "highway" || osmV === "commercial" || osmV === "yes") pSc = 5;
+                    var pName = String(pp.name || qStr).split("(")[0].trim();
+                    if (stripTurkishAndDiacritics(pName) === qNorm) pSc += 15;
+                    scored.push({
+                        score: pSc,
+                        name: pName,
+                        lat: parseFloat(coords[1]),
+                        lon: parseFloat(coords[0]),
+                        zoom: (osmV === "country") ? 5.8 : ((osmV === "state" || osmV === "province") ? 8.5 : 9.8)
+                    });
+                }
+
+                scored = scored.filter(function (x) { return !isNaN(x.lat) && !isNaN(x.lon); });
+                scored.sort(function (a, b) { return b.score - a.score; });
+
+                if (scored.length > 0 && scored[0].score >= 30) {
+                    copilotGeoCache[normKey] = scored[0];
+                    return scored[0];
+                }
+            } catch (eGeo) {}
+        }
+        return null;
+    }
+
+    function detectColorFromText(txtLower, fallbackHex) {
+        var colorMap = [
+            ["kırmızı", "#ef4444"], ["red", "#ef4444"], ["al ", "#ef4444"],
+            ["mavi", "#38bdf8"], ["turkuaz", "#22d3ee"], ["siyan", "#06b6d4"], ["cyan", "#06b6d4"], ["blue", "#3b82f6"],
+            ["sarı", "#fbbf24"], ["altın", "#f59e0b"], ["yellow", "#fbbf24"], ["gold", "#f59e0b"],
+            ["yeşil", "#10b981"], ["green", "#10b981"],
+            ["mor", "#a855f7"], ["purple", "#a855f7"],
+            ["turuncu", "#f97316"], ["orange", "#f97316"],
+            ["pembe", "#ec4899"], ["pink", "#ec4899"],
+            ["beyaz", "#f8fafc"], ["white", "#f8fafc"]
+        ];
+        for (var i = 0; i < colorMap.length; i++) {
+            if (txtLower.indexOf(colorMap[i][0]) !== -1) return colorMap[i][1];
+        }
+        return fallbackHex;
+    }
+
+    function extractRouteEndpointsFromClause(clause) {
+        var clean = normalizeCopilotPromptText(clause)
+            .replace(/^(?:\d+\s*[-–—]\s*\d+\.?\s*(?:saniye|sn|sec|s)?\s*:?\s*|sahne\s*\d+\s*:?\s*)/i, "")
+            .trim();
+
+        // Pattern 1: Multi-arrow e.g. "Ankara -> Bolu -> İstanbul"
+        var arrowParts = clean.split(/\s*(?:->|→|=>)\s*/);
+        if (arrowParts.length >= 2) {
+            var aStops = arrowParts.map(function (p) { return cleanTurkishPlaceToken(p); }).filter(Boolean);
+            if (aStops.length >= 2) return aStops;
+        }
+
+        // Pattern 2: Multi-hyphen or slash e.g. "Ankara - İstanbul otoyolunu çiz", "Ankara - Bolu - İstanbul"
+        var dashParts = clean.split(/\s*[-–—\/]\s*/);
+        if (dashParts.length >= 2) {
+            var dStops = dashParts.map(function (p, idx) {
+                if (idx === 0) {
+                    // Take trailing 1-2 place words right before the first dash
+                    var preWords = p.trim().split(/\s+/);
+                    return cleanTurkishPlaceToken(preWords.slice(-2).join(" "));
+                }
+                return cleanTurkishPlaceToken(p);
+            }).filter(function (tok) { return tok && !/^\d+$/.test(tok) && tok.length >= 2; });
+            if (dStops.length >= 2) return dStops;
+        }
+
+        // Pattern 3: "X'dan Y'ye / Xdan Yye" (with optional "Z üzerinden" middle stop!)
+        var mVia = clean.match(/\b([A-Za-zÇĞİÖŞÜçğıöşü]{3,22})\s+üzerinden\b/i);
+        var mFromToTR = clean.match(/([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,28}?)(?:['’`](?:dan|den|tan|ten|ndan|nden)|(?:dan|den|tan|ten))\s+([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,28}?)(?:['’`](?:ya|ye|na|ne|a|e)|(?:ya|ye|a|e))\b/i);
+        if (mFromToTR) {
+            var a1 = cleanTurkishPlaceToken(mFromToTR[1]);
+            var b1 = cleanTurkishPlaceToken(mFromToTR[2].replace(/\b\S+\s+üzerinden\b/i, ""));
+            if (a1 && b1) {
+                return mVia ? [a1, cleanTurkishPlaceToken(mVia[1]), b1] : [a1, b1];
+            }
+        }
+
+        // Pattern 4: "from X to Y"
+        var mFromToEN = clean.match(/\bfrom\s+([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,28}?)\s+to\s+([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,28}?)(?:\s+(?:highway|road|flight|route|line|animation|with|and)|$)/i);
+        if (mFromToEN) {
+            return [cleanTurkishPlaceToken(mFromToEN[1]), cleanTurkishPlaceToken(mFromToEN[2])];
+        }
+
+        // Pattern 5: "X ile Y ..." or "X ve Y arası/otoyolu/yolu..."
+        var mConj = clean.match(/([A-Za-zÇĞİÖŞÜçğıöşü]{2,22}(?:\s+[A-Za-zÇĞİÖŞÜçğıöşü]{2,22})?)\s+\b(?:ile|ve)\b\s+([A-Za-zÇĞİÖŞÜçğıöşü]{2,22}(?:\s+[A-Za-zÇĞİÖŞÜçğıöşü]{2,22})?)/i);
+        if (mConj) {
+            var cA = cleanTurkishPlaceToken(mConj[1]);
+            var cB = cleanTurkishPlaceToken(mConj[2]);
+            if (cA && cB && !/^\d+$/.test(cA) && !/^\d+$/.test(cB)) return [cA, cB];
+        }
+
+        // Pattern 6: Space-separated cities without hyphen (e.g. "ankara istanbul otoyolunu çiz", "anakara istanbu yolu")
+        var words = clean.replace(/[,.;:!?()]/g, " ").split(/\s+/).filter(Boolean);
+        var foundKnown = [];
+        var seenNames = {};
+        for (var wi = 0; wi < words.length; wi++) {
+            var wClean = cleanTurkishPlaceToken(words[wi]);
+            if (!wClean || wClean.length < 3) continue;
+            var hit = fuzzyFindKnownPlace(wClean) || fuzzyFindKnownPlace(stripUnapostrophedTurkishCase(wClean));
+            if (hit && !seenNames[hit.name]) {
+                seenNames[hit.name] = true;
+                foundKnown.push(hit.name);
+            }
+        }
+        if (foundKnown.length >= 2) {
+            return foundKnown;
+        }
+        return null;
+    }
+
+    async function compilePromptToGeoPlanLLM(prompt, apiKey) {
+        var sysSchema = [
+            "You are GeoCopilot, an After Effects Geographic Animation Compiler.",
+            "Convert the user's Turkish/English request into a JSON object: {\"actions\": [ ... ]}.",
+            "Allowed action objects:",
+            "1) {\"action\":\"comp_setup\",\"width\":1920,\"height\":1080,\"duration\":12}",
+            "2) {\"action\":\"style_recipe\",\"recipe\":\"vox_doc\"|\"neon_glow\"|\"vintage_paper\"|\"breaking_news\"|\"satellite\"|\"dark\"}",
+            "3) {\"action\":\"route\",\"stops\":[\"Ankara\",\"İstanbul\"],\"mode\":\"driving\"|\"flight\"|\"straight\",\"color\":\"#38bdf8\",\"dashed\":false,\"duration\":4.0,\"addPins\":true,\"cameraFollow\":false,\"time\":0}",
+            "4) {\"action\":\"boundary\",\"place\":\"İstanbul\",\"color\":\"#38bdf8\",\"strokeColor\":\"#f8fafc\",\"fillOpacity\":35,\"duration\":2.5}",
+            "5) {\"action\":\"pin\",\"place\":\"Ankara\",\"title\":\"Ankara\",\"subtitle\":\"\",\"style\":\"location\"|\"radar\"|\"callout\"|\"capital\"|\"hud\",\"color\":\"#38bdf8\"}",
+            "6) {\"action\":\"camera_keyframe\",\"place\":\"Türkiye\",\"zoom\":6.0,\"pitch\":35,\"bearing\":0,\"time\":0.0}",
+            "7) {\"action\":\"hud\",\"kind\":\"locator\"|\"scale_compass\"|\"atmosphere_dof\"|\"watermask\"}",
+            "8) {\"action\":\"finalize\",\"singleFrame\":false}",
+            "9) {\"action\":\"ease\"}",
+            "Rules: Output ONLY valid JSON. For highway/road/otoyol use mode:'driving'. For flight/uçuş/plane use mode:'flight'."
+        ].join("\n");
+
+        if (apiKey.indexOf("AIza") === 0) {
+            var gemUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+            var gemResp = await fetch(gemUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: sysSchema + "\n\nUser request:\n" + prompt }] }],
+                    generationConfig: { responseMimeType: "application/json", temperature: 0.15 }
+                })
+            });
+            if (!gemResp.ok) throw new Error("Gemini HTTP " + gemResp.status);
+            var gemJson = await gemResp.json();
+            var rawTxt = gemJson.candidates && gemJson.candidates[0] && gemJson.candidates[0].content && gemJson.candidates[0].content.parts[0].text;
+            var parsed = JSON.parse(rawTxt);
+            return parsed.actions || [];
+        } else {
+            var oaiResp = await fetch("https://api.openai.com/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + apiKey
+                },
+                body: JSON.stringify({
+                    model: "gpt-4o-mini",
+                    response_format: { type: "json_object" },
+                    temperature: 0.15,
+                    messages: [
+                        { role: "system", content: sysSchema },
+                        { role: "user", content: prompt }
+                    ]
+                })
+            });
+            if (!oaiResp.ok) throw new Error("OpenAI HTTP " + oaiResp.status);
+            var oaiJson = await oaiResp.json();
+            var parsedOai = JSON.parse(oaiJson.choices[0].message.content);
+            return parsedOai.actions || [];
+        }
+    }
+
+    function compilePromptToGeoPlanLocal(rawPrompt) {
+        var prompt = normalizeCopilotPromptText(rawPrompt);
+        var actions = [];
+        var lower = prompt.toLowerCase();
+
+        // 1. Comp Format / Resolution
+        var targetW = null, targetH = null;
+        if (/(?:9:16|reels|dikey|tiktok|shorts)/i.test(lower)) { targetW = 1080; targetH = 1920; }
+        else if (/(?:4k|3840|ultra hd)/i.test(lower)) { targetW = 3840; targetH = 2160; }
+        else if (/(?:16:9|yatay|full hd)/i.test(lower)) { targetW = 1920; targetH = 1080; }
+        else if (/(?:1:1|kare)/i.test(lower)) { targetW = 1080; targetH = 1080; }
+        if (targetW) {
+            actions.push({ action: "comp_setup", width: targetW, height: targetH });
+        }
+
+        // 2. Global Visual Recipes & Map Styles
+        if (/\bvox\b/i.test(lower)) actions.push({ action: "style_recipe", recipe: "vox_doc" });
+        else if (/(?:neon|glow|parlayan)/i.test(lower)) actions.push({ action: "style_recipe", recipe: "neon_glow" });
+        else if (/(?:eski kağıt|arşiv|tarihi|sepya|vintage)/i.test(lower)) actions.push({ action: "style_recipe", recipe: "vintage_paper" });
+        else if (/(?:son dakika|haber stili)/i.test(lower)) actions.push({ action: "style_recipe", recipe: "breaking_news" });
+        else if (/(?:uydu|satellite|fotogerçekçi)/i.test(lower)) actions.push({ action: "style_recipe", recipe: "satellite" });
+        else if (/(?:koyu harita|karanlık harita|dark map)/i.test(lower)) actions.push({ action: "style_recipe", recipe: "dark" });
+
+        // 3. Split into timed scenes or sequential clauses
+        // First split on explicit scene timestamps like "0-2s", "2-6s", "Sahne 1:" if multiple exist
+        var sceneSplit = prompt.split(/(?=(?:\b\d+\s*[-–—]\s*\d+\.?\s*(?:saniye|sn|sec|s)\b|\bsahne\s*\d+\s*:))/i).map(function (s) { return s.trim(); }).filter(Boolean);
+        var rawClauses = [];
+        if (sceneSplit.length > 1) {
+            rawClauses = sceneSplit;
+        } else {
+            // Careful: do NOT split on "ve" when "X ve Y arası" is used!
+            var protectedPrompt = prompt.replace(/([A-Za-zÇĞİÖŞÜçğıöşü]+)\s+ile\s+([A-Za-zÇĞİÖŞÜçğıöşü]+)\s+aras/gi, "$1-$2 aras");
+            rawClauses = protectedPrompt.split(/(?:[.;\n]+|,\s*(?=(?:sonra|ardından|iki|her iki|kamera|ve\s+(?:sınır|pin|etiket|yaklaş|uzaklaş)))|\bsonra\b|\bardından\b|\bdaha sonra\b|\bthen\b)/i)
+                .map(function (s) { return s.trim(); })
+                .filter(function (s) { return s.length > 2; });
+        }
+        if (!rawClauses.length) rawClauses = [prompt];
+
+        var runningTime = 0.0;
+
+        for (var i = 0; i < rawClauses.length; i++) {
+            var cl = rawClauses[i];
+            var clLow = cl.toLowerCase();
+
+            // Parse optional scene time window e.g. "2-6s" or "3. saniyede"
+            var rangeMatch = clLow.match(/\b(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*(?:saniye|sn|sec|s)?\b/i);
+            var singleTimeMatch = !rangeMatch ? clLow.match(/\b(\d+(?:\.\d+)?)\.?\s*(?:saniyede|saniye|sn|sec|s\b)/i) : null;
+            var clauseDur = null;
+            if (rangeMatch) {
+                runningTime = parseFloat(rangeMatch[1]);
+                clauseDur = Math.max(1.0, parseFloat(rangeMatch[2]) - runningTime);
+            } else if (singleTimeMatch && /(?:saniyede|başla|anında|^t\s*=)/i.test(clLow)) {
+                runningTime = parseFloat(singleTimeMatch[1]);
+            } else if (singleTimeMatch && /(?:saniyelik|süreli|boyunca|içinde)/i.test(clLow)) {
+                clauseDur = parseFloat(singleTimeMatch[1]);
+            }
+
+            // A) CHECK FOR ROUTE / LINE / HIGHWAY / FLIGHT / ROAD SHAPE LAYER FIRST!
+            var hasHyphenCityPair = !rangeMatch && /([A-Za-zÇĞİÖŞÜçğıöşü]{3,})\s*[-–—]\s*([A-Za-zÇĞİÖŞÜçğıöşü]{3,})/.test(cl);
+            var hasRouteKeyword = hasHyphenCityPair ||
+                /(?:otoyol|karayol|havayol|\byol(?:u|unu|unda|dan|lar\w*)?\b|güzergah|guzergah|koridor|rota|uçuş|ucus|çizgi|cizgi|hat(?:tı\w*|ti\w*)?\b|arası|arasında|bağla|highway|motorway|route|flight|from\s+.+\s+to\s+)/i.test(clLow) ||
+                /(?:['’`](?:dan|den|tan|ten)\s+.+['’`](?:ya|ye|na|ne|a|e))/i.test(clLow) ||
+                /(?:->|→)/.test(cl);
+            var endpoints = hasRouteKeyword ? extractRouteEndpointsFromClause(cl) : null;
+
+            if (endpoints && endpoints.length >= 2) {
+                var rMode = "driving";
+                if (/(?:uçuş|ucus|uçak|hava|yay|kavis|flight|air|plane|arc)/i.test(clLow)) rMode = "flight";
+                else if (/(?:düz çizgi|kuş uçuşu|doğrusal|straight)/i.test(clLow)) rMode = "straight";
+                else if (/(?:otoyol|karayol|araç|araba|\byol|sürüş|highway|motorway|driving|road)/i.test(clLow)) rMode = "driving";
+                else rMode = "auto";
+
+                var defRouteColor = (rMode === "flight") ? "#f43f5e" : "#38bdf8";
+                var rColor = detectColorFromText(clLow, defRouteColor);
+                var isDashed = /(?:kesikli|noktalı|tireli|dashed)/i.test(clLow);
+                var camFollow = /(?:takip|uçarak|ilerle|follow)/i.test(clLow);
+                var hasAnimWord = camFollow || !!rangeMatch || /(?:animasyon|hareketli|ok\b|oklu|uçuş|ucus|flight|saniye|\bsn\b)/i.test(clLow);
+                var isExplicitStaticShape = !hasAnimWord && /(?:shape\s*layer|vektör|vektor|katman\w*|temsil\s*eden|(?:otoyol|karayol|\byol)\w*\s+(?:çiz|ciz|ekle|oluştur))/i.test(clLow);
+                var animateTrim = !isExplicitStaticShape;
+                var wantPins = isExplicitStaticShape
+                    ? /(?:pin\b|etiket|işaret)/i.test(clLow)
+                    : !/(?:pinsiz|etiketsiz)/i.test(clLow);
+                var rDur = clauseDur || 4.0;
+
+                actions.push({
+                    action: "route",
+                    stops: endpoints,
+                    mode: rMode,
+                    color: rColor,
+                    dashed: isDashed,
+                    duration: rDur,
+                    animateTrim: animateTrim,
+                    addPins: wantPins,
+                    cameraFollow: camFollow,
+                    time: runningTime
+                });
+                if (animateTrim) runningTime += rDur;
+
+                // Check if same clause ALSO asks for boundaries
+                if (/(?:sınır|poligon|boundary)/i.test(clLow)) {
+                    endpoints.forEach(function (ep) {
+                        actions.push({ action: "boundary", place: ep, color: rColor, duration: 2.0 });
+                    });
+                }
+                continue;
+            }
+
+            // A2) SINGLE NAMED HIGHWAY / BRIDGE / TUNNEL (e.g. "Kuzey Marmara Otoyolunu çiz", "Osmangazi Köprüsünü çiz")
+            if (/(?:otoyol\w*|köprü\w*|kopru\w*|tünel\w*|tunel\w*|bulvar\w*|cadde\w*)/i.test(clLow) && /(?:çiz|ciz|göster|ekle|oluştur)/i.test(clLow)) {
+                var roadQuery = cl
+                    .replace(/\b(?:temsil|eden|gösteren|shape|layer|katmanı|katmanını|katman|vektör|çiz|ciz|ekle|oluştur|hazırla|haritada|sahneye|üzerine|kırmızı|mavi|sarı|yeşil|mor|turuncu|beyaz)\b/gi, " ")
+                    .replace(/['’`](?:nu|nü|nı|ni|u|ü|ı|i|yu|yü|yı|yi)\b/gi, "")
+                    .replace(/\b(otoyol|köprü|tünel)(?:unu|ünü|sünü|sunu|nü|nu|u|ü)\b/gi, "$1u")
+                    .replace(/\s+/g, " ")
+                    .trim();
+                if (roadQuery.length >= 4) {
+                    actions.push({
+                        action: "named_road",
+                        query: roadQuery,
+                        color: detectColorFromText(clLow, "#38bdf8"),
+                        animateTrim: /(?:animasyon|hareketli)/i.test(clLow)
+                    });
+                    continue;
+                }
+            }
+
+            // B) CHECK HUD / HELPER ACTIONS
+            if (/(?:köşe harita|locator|mini harita)/i.test(clLow)) {
+                actions.push({ action: "hud", kind: "locator" });
+            }
+            if (/(?:ölçek çubuğu|pusula|kuzey oku|scale bar|compass)/i.test(clLow)) {
+                actions.push({ action: "hud", kind: "scale_compass" });
+            }
+            if (/(?:sis|alan derinliği|dof|ufuk)/i.test(clLow)) {
+                actions.push({ action: "hud", kind: "atmosphere_dof" });
+            }
+            if (/(?:su maskesi|dalga|watermask)/i.test(clLow)) {
+                actions.push({ action: "hud", kind: "watermask" });
+            }
+
+            // C) EXTRACT PLACE CANDIDATE FOR CAMERA / BOUNDARY / PIN
+            var placeToken = null;
+            // Try explicit patterns like "İstanbul'a yaklaş", "Türkiye sınırını çiz", "Ankara'ya pin koy"
+            var mTarget = cl.match(/([A-Za-zÇĞİÖŞÜçğıöşü]{2,22}(?:\s+[A-Za-zÇĞİÖŞÜçğıöşü]{2,22})?)\s*(?:['’`](?:ya|ye|na|ne|a|e|nın|nin|nun|nün|ın|in|un|ün|da|de|ta|te)\b|\s+(?:sınır|poligon|üzerine|merkezine|şehrine|iline|ülkesine|genel|kadraj|yaklaş|uç|git|odaklan|pin|etiket))/i);
+            if (mTarget) {
+                placeToken = cleanTurkishPlaceToken(mTarget[1]);
+            }
+            if (!placeToken) {
+                // Check dictionary match inside clause
+                for (var pk in COPILOT_KNOWLEDGE.places) {
+                    if (stripTurkishAndDiacritics(clLow).indexOf(stripTurkishAndDiacritics(pk)) !== -1) {
+                        placeToken = COPILOT_KNOWLEDGE.places[pk].name;
+                        break;
+                    }
+                }
+            }
+            var hasExplicitGeoVerb = /(?:uzaydan|dünyadan|yaklaş|uzaklaş|uç\b|git\b|odaklan|sınır|poligon|çiz|vurgula|boya|pin\b|etiket|işaret|kamera|keyframe|kadraj|göster)/i.test(clLow);
+            if (!placeToken && hasExplicitGeoVerb) {
+                // Fallback: strip action verbs when an explicit geo verb exists
+                var strippedPlace = cl
+                    .replace(/^\d+\s*[-–—]\s*\d+\.?\s*(?:saniye|sn|sec|s)?\s*:?\s*/i, "")
+                    .replace(/\b(?:uzaydan|dünyadan|yaklaş|uzaklaş|uç|git|odaklan|sınırını|sınırlarını|sınırı|sınır|poligon|çiz|vurgula|boya|pin|etiket|işaret|koy|ekle|oluştur|hazırla|yap|göster|klasik|radar|kutu|kırmızı|mavi|sarı|yeşil|mor|beyaz|kamera|hareketi|keyframe|yumuşat|ease|f9|sinematik|geniş|kadraj|açılış|final)\b/gi, " ")
+                    .replace(/\s+/g, " ")
+                    .trim();
+                strippedPlace = cleanTurkishPlaceToken(strippedPlace);
+                if (strippedPlace && strippedPlace.length >= 3 && strippedPlace.length <= 30) {
+                    placeToken = strippedPlace;
+                }
+            }
+
+            var wantBoundary = /(?:sınır|poligon|vurgula|boya|kapla|boundary|highlight)/i.test(clLow);
+            var wantPin = /(?:etiket|pin|işaret|nokta|callout|marker|label)/i.test(clLow);
+            var isFromSpace = /(?:uzay|uzaydan|dünya|küre|space|orbit|globe)/i.test(clLow);
+            var isZoomIn = isFromSpace || /(?:yaklaş|zoom in|büyüt|yaklaştır|odaklan|uç|git|başla)/i.test(clLow);
+            var isZoomOut = /(?:uzaklaş|zoom out|geniş kadraj|genel görünüm)/i.test(clLow);
+            var wantCam = isFromSpace || isZoomIn || isZoomOut || /(?:kamera|keyframe|kadraj)/i.test(clLow) || (!!placeToken && !wantBoundary && !wantPin);
+
+            if (wantCam && placeToken) {
+                if (isFromSpace && runningTime === 0) {
+                    actions.push({ action: "camera_keyframe", place: placeToken, zoom: 3.2, pitch: 20, bearing: 0, time: 0.0 });
+                    actions.push({ action: "camera_keyframe", place: placeToken, zoom: null, pitch: 35, bearing: 0, time: clauseDur || 3.5 });
+                    runningTime += (clauseDur || 3.5);
+                } else {
+                    actions.push({
+                        action: "camera_keyframe",
+                        place: placeToken,
+                        zoom: isZoomOut ? 5.2 : null,
+                        pitch: isZoomOut ? 22 : 35,
+                        bearing: 0,
+                        time: runningTime,
+                        dualZoomIn: (isZoomIn && runningTime === 0 && rawClauses.length === 1 && !wantBoundary)
+                    });
+                    runningTime += (clauseDur || 2.8);
+                }
+            }
+
+            if (wantBoundary && placeToken) {
+                var bCol = detectColorFromText(clLow, "#38bdf8");
+                actions.push({
+                    action: "boundary",
+                    place: placeToken,
+                    color: bCol,
+                    strokeColor: "#f8fafc",
+                    fillOpacity: 32,
+                    duration: Math.min(3.0, clauseDur || 2.2)
+                });
+            }
+
+            if (wantPin && placeToken) {
+                var pStyle = "radar";
+                if (/(?:klasik|damla|classic|location)/i.test(clLow)) pStyle = "location";
+                else if (/(?:kutu|callout|vox)/i.test(clLow)) pStyle = "callout";
+                else if (/(?:yıldız|başkent|star|capital)/i.test(clLow)) pStyle = "capital";
+                else if (/(?:hud|hedef)/i.test(clLow)) pStyle = "hud";
+                var pCol = detectColorFromText(clLow, pStyle === "location" ? "#ef4444" : "#38bdf8");
+                actions.push({
+                    action: "pin",
+                    place: placeToken,
+                    title: placeToken,
+                    style: pStyle,
+                    color: pCol
+                });
+            }
+
+            if (/(?:yumuşat|ease|\bf9\b)/i.test(clLow)) {
+                actions.push({ action: "ease" });
+            }
+            if (/(?:finalize|haritayı işle|yüksek çözünürlük)/i.test(clLow)) {
+                actions.push({ action: "finalize", singleFrame: /1-kare|tek kare/i.test(clLow) });
+            }
+        }
+
+        return actions;
+    }
+
+    function appendCopilotQuickActionBar(botBubbleRow) {
+        if (!botBubbleRow) return;
+        var bubble = botBubbleRow.querySelector(".gl-chat-bubble");
+        if (!bubble) return;
+        var bar = document.createElement("div");
+        bar.className = "gl-chat-quick-actions";
+
+        var btns = [
+            { label: "⚡ 1-Kare Harita İşle", fn: function () { finalizeMapcompTiles(true); } },
+            { label: "🎬 Tümünü İşle (Finalize)", fn: function () { finalizeMapcompTiles(false); } },
+            { label: "✨ Keyframe Yumuşat (F9)", fn: function () {
+                var cn = document.getElementById("compNameInput").value || "Mapcomp 1";
+                callHost("applyCinematicEaseToMapcomp", { compName: cn, influence: 75 });
+            }},
+            { label: "↶ Geri Al", fn: function () { callHost("undoLastGeoAction", {}); } }
+        ];
+        btns.forEach(function (b) {
+            var btn = document.createElement("button");
+            btn.className = "gl-chat-qa-btn";
+            btn.textContent = b.label;
+            btn.addEventListener("click", b.fn);
+            bar.appendChild(btn);
+        });
+        bubble.appendChild(bar);
+        var stream = document.getElementById("copilotChatStream");
+        if (stream) stream.scrollTop = stream.scrollHeight;
     }
 
     window.executeCopilotIntent = function (p) { return executeCopilotIntent(p); };
@@ -5278,15 +7093,14 @@
         var lower = prompt.toLowerCase();
         var curName = document.getElementById("compNameInput").value || "Mapcomp 1";
 
-        // Setup AI bubble with steps list
         var botBubbleRow = addCopilotMessage("bot",
-            '<p><strong>Haber Senaryosu &amp; Komutlar İşleniyor...</strong></p>' +
-            '<ul class="gl-chat-steps" id="copilotActiveSteps"></ul>'
+            '<p><strong>GeoCopilot Sahne Derleyicisi Çalışıyor...</strong></p>' +
+            '<ul class="gl-chat-steps"></ul>'
         );
-        var stepsList = botBubbleRow ? botBubbleRow.querySelector("#copilotActiveSteps") : null;
+        var stepsList = botBubbleRow ? botBubbleRow.querySelector(".gl-chat-steps") : null;
 
         function addStepLog(icon, text, statusClass) {
-            if (!stepsList) return;
+            if (!stepsList) return null;
             var li = document.createElement("li");
             li.className = "gl-chat-step " + (statusClass || "pending");
             li.innerHTML = '<span class="step-icon">' + icon + '</span> ' + text;
@@ -5296,606 +7110,571 @@
             return li;
         }
 
-        // =====================================================================
-        // STEP 1: RESOLUTION & DURATION SETUP (DO NOT RETURN EARLY!)
-        // =====================================================================
-        var targetW = null;
-        var targetH = null;
-        var targetFps = 30;
-        var targetDur = null;
-
-        if (lower.indexOf("9:16") !== -1 || lower.indexOf("reels") !== -1 || lower.indexOf("dikey") !== -1 || lower.indexOf("tiktok") !== -1 || lower.indexOf("shorts") !== -1) {
-            targetW = 1080;
-            targetH = 1920;
-        } else if (lower.indexOf("4k") !== -1 || lower.indexOf("3840") !== -1 || lower.indexOf("ultra hd") !== -1) {
-            targetW = 3840;
-            targetH = 2160;
-        } else if (lower.indexOf("16:9") !== -1 || lower.indexOf("yatay") !== -1 || lower.indexOf("full hd") !== -1) {
-            targetW = 1920;
-            targetH = 1080;
-        }
-
-        var durMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:saniye|sn|seconds|sec)\b/i);
-        if (durMatch && durMatch[1]) {
-            targetDur = parseFloat(durMatch[1]);
-        }
-
-        if (targetW || targetDur) {
-            var finalW = targetW || parseInt(document.getElementById("cmResizeWidth").value, 10) || 1920;
-            var finalH = targetH || parseInt(document.getElementById("cmResizeHeight").value, 10) || 1080;
-            var finalDur = targetDur || parseFloat(document.getElementById("cmResizeDuration").value) || 15.0;
-
-            var stepRes = addStepLog("⏳", "Kompozisyon " + finalW + "×" + finalH + " (" + finalDur + "s) formatına ayarlanıyor...");
-            await new Promise(function (resolve) {
-                callHost("resizeMapcomp", {
-                    compName: curName,
-                    width: finalW,
-                    height: finalH,
-                    fps: targetFps,
-                    duration: finalDur,
-                    recenterRig: true
-                }, function (res) {
-                    if (res && res.ok) {
-                        stepRes.className = "gl-chat-step success";
-                        stepRes.innerHTML = '<span class="step-icon">✓</span> Kompozisyon ' + finalW + '×' + finalH + ' (' + finalDur + 's) olarak ayarlandı.';
-                        refreshActiveCompDetails();
-                    } else {
-                        stepRes.className = "gl-chat-step failed";
-                        stepRes.innerHTML = '<span class="step-icon">✕</span> Boyutlandırma: ' + (res ? res.error : "Bilinmeyen");
-                    }
-                    resolve();
-                });
-            });
-        }
-
-        // =====================================================================
-        // STEP 2: MAP STYLE SETUP (PHOTOREALISTIC SATELLITE / DARK)
-        // =====================================================================
-        if (lower.indexOf("uydu") !== -1 || lower.indexOf("satellite") !== -1 || lower.indexOf("fotogerçekçi") !== -1) {
-            var stepStyle = addStepLog("⏳", "Harita tipi Fotogerçekçi Uydu (Esri World Imagery) olarak ayarlanıyor...");
-            var selProvider = document.getElementById("tileProviderSelect");
-            if (selProvider) {
-                selProvider.value = "esri_sat";
-                selProvider.dispatchEvent(new Event("change"));
-            }
-            stepStyle.className = "gl-chat-step success";
-            stepStyle.innerHTML = '<span class="step-icon">✓</span> Fotogerçekçi Uydu (Esri World Imagery) görünümüne geçildi.';
-        } else if (lower.indexOf("koyu") !== -1 || lower.indexOf("dark") !== -1) {
-            var selProvider2 = document.getElementById("tileProviderSelect");
-            if (selProvider2) {
-                selProvider2.value = "carto_dark";
-                selProvider2.dispatchEvent(new Event("change"));
-            }
-        }
-
-        // =====================================================================
-        // STEP 3: DETECT SCENARIO / STORYBOARD (HÜRMÜZ / İRAN / JEOPOLİTİK HABER)
-        // =====================================================================
+        // Preserve dedicated Strait of Hormuz rich demo ONLY when Hormuz is explicitly requested
         var isHormuzNewsBrief = (lower.indexOf("hürmüz") !== -1 || lower.indexOf("hormuz") !== -1) && (lower.indexOf("iran") !== -1 || lower.indexOf("basra") !== -1);
-        var isTimestampedBrief = /(?:(\d+)\s*[-–—]\s*(\d+)\.?\s*(?:saniye|sn|sec)?\s*:|sahne\s*\d+\s*:)/i.test(prompt);
-
-        if (isHormuzNewsBrief || isTimestampedBrief) {
+        if (isHormuzNewsBrief) {
             var copilotZOff = getPreviewToCompZoomOffset();
-            addStepLog("✦", "<strong>Haber Senaryosu Çözümlendi:</strong> Hürmüz Boğazı & Jeopolitik Gerilim Sahne Akışı İcra Ediliyor...", "pending");
+            addStepLog("✦", "<strong>Haber Senaryosu Çözümlendi:</strong> Hürmüz Boğazı & Jeopolitik Sahne Akışı İcra Ediliyor...", "success");
 
-            // SCENE 1 (0–2s): Orta Doğu Geniş Kadraj & Basra Körfezi Başlangıcı
-            var stepS1 = addStepLog("⏳", "<strong>0–2. sn:</strong> Orta Doğu & Basra Körfezi açılış kadrajı oluşturuluyor (Keyframe: 0.0s)...");
             map.flyTo([27.5, 51.5], 4.8, { duration: 1.0 });
-            document.getElementById("inpViewLat").value = "27.5000";
-            document.getElementById("inpViewLon").value = "51.5000";
-            document.getElementById("inpViewZoom").value = "4.8";
-            document.getElementById("inpViewPitch").value = "25";
-            document.getElementById("inpViewBearing").value = "0";
-
-            await new Promise(function (resolve) {
+            await new Promise(function (r) {
                 callHost("setMapcompViewKeyframe", {
-                    compName: curName,
-                    setKeyframe: true,
-                    centerLat: 27.5,
-                    centerLon: 51.5,
-                    lat: 27.5,
-                    lon: 51.5,
-                    zoom: Math.min(18.5, 4.8 + copilotZOff),
-                    pitch: 25,
-                    bearing: 0,
-                    time: 0.0
-                }, function () {
-                    stepS1.className = "gl-chat-step success";
-                    stepS1.innerHTML = '<span class="step-icon">✓</span> <strong>0–2. sn:</strong> Orta Doğu açılış kamera keyframe\'i eklendi (0.0s)';
-                    resolve();
+                    compName: curName, setKeyframe: true, centerLat: 27.5, centerLon: 51.5, lat: 27.5, lon: 51.5,
+                    zoom: Math.min(18.5, 4.8 + copilotZOff), pitch: 25, bearing: 0, time: 0.0
+                }, r);
+            });
+            addStepLog("✓", "<strong>0–2. sn:</strong> Orta Doğu açılış kamera keyframe'i eklendi (0.0s)", "success");
+
+            await new Promise(function (r) {
+                callHost("setMapcompViewKeyframe", {
+                    compName: curName, setKeyframe: true, centerLat: 28.5, centerLon: 53.0, lat: 28.5, lon: 53.0,
+                    zoom: Math.min(18.5, 5.6 + copilotZOff), pitch: 30, bearing: 5, time: 2.2
+                }, r);
+            });
+            await new Promise(function (resolveIran) {
+                loadCleanIranBoundary(function (errClean, cleanData) {
+                    if (!errClean && cleanData && cleanData.paths) {
+                        var iranFeat = {
+                            id: "iran_clean_" + Date.now(), name: "İran (Kara Sınırı)", type: "POLYGON",
+                            lat: cleanData.lat || 32.4279, lon: cleanData.lon || 53.6880, zoom: 5.6, polygons: cleanData.paths, closed: true
+                        };
+                        pushUniqueFeature(iranFeat);
+                        document.getElementById("borderStrokeColor").value = "#f43f5e";
+                        document.getElementById("borderFillColor").value = "#f43f5e";
+                        drawFeatureInAE(iranFeat);
+                    }
+                    resolveIran();
                 });
             });
+            await new Promise(function (r) {
+                callHost("addGeoPinLabel", {
+                    compName: curName, title: "ABD 5. Filo (Bahreyn)", subtitle: "Basra Körfezi",
+                    style: "radar", color: "#38bdf8", fontSize: 28, lat: 26.2285, lon: 50.5860, autoCounterScale: true, counterRotate: true
+                }, r);
+            });
+            addStepLog("✓", "<strong>2–4. sn:</strong> İran sınırları çizildi & ABD 5. Filo pini eklendi (2.2s)", "success");
 
-            // SCENE 2 (2–4s): İran'ı Vurgula + ABD 5. Filo Doğrulanmış Varlık
-            var stepS2 = addStepLog("⏳", "<strong>2–4. sn:</strong> İran sınırları çiziliyor & ABD 5. Filo radar pini ekleniyor (Keyframe: 2.2s)...");
-            map.flyTo([28.5, 53.0], 5.6, { duration: 1.2 });
-
-            await new Promise(function (resolve) {
+            await new Promise(function (r) {
                 callHost("setMapcompViewKeyframe", {
-                    compName: curName,
-                    setKeyframe: true,
-                    centerLat: 28.5,
-                    centerLon: 53.0,
-                    lat: 28.5,
-                    lon: 53.0,
-                    zoom: Math.min(18.5, 5.6 + copilotZOff),
-                    pitch: 30,
-                    bearing: 5,
-                    time: 2.2
-                }, resolve);
+                    compName: curName, setKeyframe: true, centerLat: 26.5667, centerLon: 56.2500, lat: 26.5667, lon: 56.2500,
+                    zoom: Math.min(18.5, 7.8 + copilotZOff), pitch: 40, bearing: -10, time: 4.8
+                }, r);
             });
-
-            // Draw Iran Polygon Boundary Shape Layer with 100% accurate land geometry (no Caspian sea slice!)
-            var iranFeat = featureCollection.find(function (f) { return f.name.toLowerCase().indexOf("iran") !== -1 && f.polygons && f.polygons.length > 0; });
-            if (!iranFeat) {
-                await new Promise(function (resolveIran) {
-                    loadCleanIranBoundary(function (errClean, cleanData) {
-                        if (!errClean && cleanData && cleanData.paths) {
-                            iranFeat = {
-                                id: "iran_clean_" + Date.now(),
-                                name: "İran Sınırları (Doğru Kara Sınırı)",
-                                type: "POLYGON",
-                                lat: cleanData.lat || 32.4279,
-                                lon: cleanData.lon || 53.6880,
-                                zoom: 5.6,
-                                polygons: cleanData.paths,
-                                closed: true
-                            };
-                            featureCollection.unshift(iranFeat);
-                        }
-                        resolveIran();
-                    });
-                });
-            }
-            if (iranFeat) {
-                document.getElementById("borderStrokeColor").value = "#f43f5e";
-                document.getElementById("borderFillColor").value = "#f43f5e";
-                document.getElementById("borderFillOpacity").value = "25";
-                document.getElementById("borderStrokeWidth").value = "4";
-                drawFeatureInAE(iranFeat);
-            }
-
-            // Add Verified US Naval Presence Pin (Bahrain / US Fifth Fleet HQ)
-            await new Promise(function (resolve) {
+            await new Promise(function (r) {
                 callHost("addGeoPinLabel", {
-                    compName: curName,
-                    title: "ABD 5. Filo (Bahreyn)",
-                    subtitle: "Naval Support Activity • Basra Körfezi",
-                    style: "radar",
-                    color: "#38bdf8",
-                    fontSize: 28,
-                    lat: 26.2285,
-                    lon: 50.5860,
-                    autoCounterScale: true,
-                    counterRotate: true
-                }, resolve);
+                    compName: curName, title: "Hürmüz Boğazı", subtitle: "Stratejik Petrol Koridoru",
+                    style: "callout", color: "#ef4444", fontSize: 30, lat: 26.5667, lon: 56.2500, autoCounterScale: true, counterRotate: true
+                }, r);
             });
-
-            stepS2.className = "gl-chat-step success";
-            stepS2.innerHTML = '<span class="step-icon">✓</span> <strong>2–4. sn:</strong> İran sınırları vurgulandı & ABD 5. Filo pini eklendi (2.2s)';
-
-            // SCENE 3 (4–7s): Hürmüz Boğazı Kırmızı Vurgu + Petrol Deniz Ticaret Rotası + Katar Pini
-            var stepS3 = addStepLog("⏳", "<strong>4–7. sn:</strong> Hürmüz Boğazı kırmızı vurgulanıyor, petrol deniz rotası çiziliyor & Katar pini ekleniyor (Keyframe: 4.8s)...");
-            map.flyTo([26.5667, 56.2500], 7.8, { duration: 1.2 });
-
-            await new Promise(function (resolve) {
-                callHost("setMapcompViewKeyframe", {
-                    compName: curName,
-                    setKeyframe: true,
-                    centerLat: 26.5667,
-                    centerLon: 56.2500,
-                    lat: 26.5667,
-                    lon: 56.2500,
-                    zoom: Math.min(18.5, 7.8 + copilotZOff),
-                    pitch: 40,
-                    bearing: -10,
-                    time: 4.8
-                }, resolve);
-            });
-
-            // Highlight Strait of Hormuz Pin in Controlled Red
-            await new Promise(function (resolve) {
-                callHost("addGeoPinLabel", {
-                    compName: curName,
-                    title: "Hürmüz Boğazı",
-                    subtitle: "Stratejik Petrol Geçiş Koridoru",
-                    style: "callout",
-                    color: "#ef4444",
-                    fontSize: 32,
-                    lat: 26.5667,
-                    lon: 56.2500,
-                    autoCounterScale: true,
-                    counterRotate: true
-                }, resolve);
-            });
-
-            // Add Qatar Diplomatic Pin
-            await new Promise(function (resolve) {
-                callHost("addGeoPinLabel", {
-                    compName: curName,
-                    title: "Katar (Doha)",
-                    subtitle: "Diplomatik Temas Noktası",
-                    style: "callout",
-                    color: "#f59e0b",
-                    fontSize: 26,
-                    lat: 25.2861,
-                    lon: 51.5297,
-                    autoCounterScale: true,
-                    counterRotate: true
-                }, resolve);
-            });
-
-            // Draw Animated Maritime Oil Tanker Trade Route through Strait of Hormuz
-            await new Promise(function (resolve) {
-                var oilTankerPath = [
-                    [50.5, 27.2],
-                    [52.5, 26.8],
-                    [54.8, 26.3],
-                    [56.25, 26.5667],
-                    [57.4, 25.4],
-                    [59.0, 24.5]
-                ];
+            await new Promise(function (r) {
                 callHost("drawAnimatedRoute", {
-                    routeName: "Hürmüz Petrol Ticaret Rotası",
-                    coordinates: oilTankerPath,
-                    strokeColor: "#f59e0b",
-                    duration: 3.5,
-                    dashed: true,
-                    addHeadMarker: true,
-                    cameraFollowRoute: false
-                }, resolve);
+                    compName: curName, routeName: "Hürmüz_Petrol_Rotası",
+                    coordinates: [[50.5, 27.2], [52.5, 26.8], [54.8, 26.3], [56.25, 26.5667], [57.4, 25.4], [59.0, 24.5]],
+                    strokeColor: "#f59e0b", duration: 3.5, dashed: true, addHeadMarker: true, cameraFollowRoute: false
+                }, r);
             });
+            addStepLog("✓", "<strong>4–7. sn:</strong> Hürmüz Boğazı pini ve hareketli petrol rotası çizildi (4.8s)", "success");
 
-            stepS3.className = "gl-chat-step success";
-            stepS3.innerHTML = '<span class="step-icon">✓</span> <strong>4–7. sn:</strong> Hürmüz Boğazı vurgulandı, hareketli petrol rotası ve Katar diplomatik pini çizildi (4.8s)';
-
-            // SCENE 4 (7–10s): Jeopolitik Haber Finali İçin Geniş Kadraj & Sinematik Ease
-            var stepS4 = addStepLog("⏳", "<strong>7–10. sn:</strong> Jeopolitik final için geniş kadraj keyframe eklendi & Sinematik F9 Ease uygulandı...");
-            map.flyTo([27.0, 53.5], 5.4, { duration: 1.5 });
-
-            await new Promise(function (resolve) {
+            await new Promise(function (r) {
                 callHost("setMapcompViewKeyframe", {
-                    compName: curName,
-                    setKeyframe: true,
-                    centerLat: 27.0,
-                    centerLon: 53.5,
-                    lat: 27.0,
-                    lon: 53.5,
-                    zoom: Math.min(18.5, 5.4 + copilotZOff),
-                    pitch: 35,
-                    bearing: 0,
-                    time: 8.5
-                }, resolve);
+                    compName: curName, setKeyframe: true, centerLat: 27.0, centerLon: 53.5, lat: 27.0, lon: 53.5,
+                    zoom: Math.min(18.5, 5.4 + copilotZOff), pitch: 35, bearing: 0, time: 8.5
+                }, r);
             });
-
-            // Apply F9 Ease to all generated keyframes
-            await new Promise(function (resolve) {
-                callHost("applyCinematicEaseToMapcomp", { compName: curName, influence: 75 }, resolve);
-            });
-
-            stepS4.className = "gl-chat-step success";
-            stepS4.innerHTML = '<span class="step-icon">✓</span> <strong>7–10. sn:</strong> Geniş jeopolitik kadraj keyframe\'i (8.5s) eklendi ve Sinematik Ease uygulandı!';
-
-            addStepLog("✦", "<strong>Haber Haritası Başarıyla Oluşturuldu!</strong> 10 saniyelik kesintisiz haber akışı After Effects sahnenize işlendi.", "success");
-            setStatus("GeoCopilot: 10s Hürmüz & İran haber animasyonu After Effects'te oluşturuldu!");
+            await new Promise(function (r) { callHost("applyCinematicEaseToMapcomp", { compName: curName, influence: 75 }, r); });
+            addStepLog("✓", "<strong>7–10. sn:</strong> Geniş final kadrajı (8.5s) ve Sinematik F9 Ease uygulandı!", "success");
+            appendCopilotQuickActionBar(botBubbleRow);
             return;
         }
 
         // =====================================================================
-        // STEP 4: STANDARD MULTI-STEP PIPELINE (FOR OTHER PROMPTS)
+        // STAGE 1: COMPILE PROMPT INTO STRUCTURED GEOPLAN ACTIONS (LLM OR NLP)
         // =====================================================================
-        var rawClauses = prompt.split(/(?:,|\.|\bsonra\b|\bardından\b|\bve\b|\bdaha sonra\b|\bthen\b|\band\b)/i);
-        var clauses = [];
-        for (var i = 0; i < rawClauses.length; i++) {
-            var cl = rawClauses[i].trim();
-            if (cl.length > 2) clauses.push(cl);
+        var savedAiKey = "";
+        try { savedAiKey = localStorage.getItem("geomotion_copilot_ai_key") || ""; } catch (e) {}
+        var plan = [];
+
+        if (savedAiKey) {
+            var stepAi = addStepLog("🧠", "Yapay Zeka (LLM) sahne planını derliyor...");
+            try {
+                plan = await compilePromptToGeoPlanLLM(prompt, savedAiKey);
+                if (stepAi) {
+                    stepAi.className = "gl-chat-step success";
+                    stepAi.innerHTML = '<span class="step-icon">✓</span> Yapay Zeka ' + plan.length + ' adımlı sahne planı oluşturdu.';
+                }
+            } catch (aiErr) {
+                if (stepAi) {
+                    stepAi.className = "gl-chat-step pending";
+                    stepAi.innerHTML = '<span class="step-icon">ℹ️</span> AI servisi yanıt vermedi (' + escapeHtml(aiErr.message) + '), yerleşik NLP motoruna geçildi.';
+                }
+                plan = compilePromptToGeoPlanLocal(prompt);
+            }
+        } else {
+            plan = compilePromptToGeoPlanLocal(prompt);
         }
-        if (clauses.length === 0) clauses = [prompt];
 
-        var timelineTime = 0.0;
-        var currentTarget = lastTargetLocation;
+        if (!plan || !plan.length) {
+            addStepLog("⚠️", 'Komuttan çalıştırılabilir bir coğrafi işlem çıkarılamadı. Örnek: <em>"Ankara - İstanbul arası otoyol çizgi animasyonu hazırla"</em> veya <em>"İzmir\'e uç ve sınırını çiz"</em>.', "failed");
+            setStatus("GeoCopilot: Komut anlaşılamadı — lütfen şehir/ülke ve işlem belirtin.", true);
+            return;
+        }
 
-        for (var c = 0; c < clauses.length; c++) {
-            var clause = clauses[c];
-            var clLower = clause.toLowerCase();
+        // =====================================================================
+        // STAGE 2: EXECUTE GEOPLAN ACTIONS IN AFTER EFFECTS & LEAFLET PREVIEW
+        // =====================================================================
+        var executedCount = 0;
 
-            // Detect time offset if present in clause (e.g. "3 sn sonra", "2. saniyede", "t=4")
-            var timeMatch = clLower.match(/(?:(?:saat|zaman|süre|t\s*=)?\s*(\d+(?:\.\d+)?)\s*(?:saniye|sn|seconds|sec|s\b))/i);
-            if (timeMatch && timeMatch[1]) {
-                timelineTime = parseFloat(timeMatch[1]);
-            }
+        for (var ai = 0; ai < plan.length; ai++) {
+            var act = plan[ai];
+            if (!act || !act.action) continue;
 
-            var detectedPlace = null;
-            for (var pKey in COPILOT_KNOWLEDGE.places) {
-                if (clLower.indexOf(pKey) !== -1) {
-                    detectedPlace = COPILOT_KNOWLEDGE.places[pKey];
-                    currentTarget = detectedPlace;
-                    lastTargetLocation = detectedPlace;
-                    break;
-                }
-            }
-
-            // Also check clean countries db if not found
-            if (!detectedPlace && CLEAN_COUNTRIES_DB) {
-                var cMatch = findCleanCountry(clLower, CLEAN_COUNTRIES_DB);
-                if (cMatch) {
-                    detectedPlace = {
-                        name: cMatch.name,
-                        lat: cMatch.lat || 0,
-                        lon: cMatch.lon || 0,
-                        zoom: 5.8
-                    };
-                    currentTarget = detectedPlace;
-                    lastTargetLocation = detectedPlace;
-                }
-            }
-
-            var isFromSpace = (clLower.indexOf("uzay") !== -1 || clLower.indexOf("uzaydan") !== -1 || clLower.indexOf("dünya") !== -1 || clLower.indexOf("küre") !== -1 || clLower.indexOf("space") !== -1 || clLower.indexOf("orbit") !== -1 || clLower.indexOf("globe") !== -1);
-            var isZoomIn = (isFromSpace || clLower.indexOf("yaklaş") !== -1 || clLower.indexOf("zoom in") !== -1 || clLower.indexOf("büyüt") !== -1 || clLower.indexOf("yaklaştır") !== -1 || clLower.indexOf("zoom") !== -1);
-            var isZoomOut = (clLower.indexOf("uzaklaş") !== -1 || clLower.indexOf("zoom out") !== -1 || clLower.indexOf("küçült") !== -1 || clLower.indexOf("geniş") !== -1);
-            var isCameraAction = (isFromSpace || isZoomIn || isZoomOut || clLower.indexOf("kamera") !== -1 || clLower.indexOf("hareket") !== -1 || clLower.indexOf("keyframe") !== -1 || clLower.indexOf("animasyon") !== -1 || clLower.indexOf("pan") !== -1 || clLower.indexOf("uç") !== -1 || clLower.indexOf("git") !== -1 || clLower.indexOf("odaklan") !== -1 || detectedPlace);
-
-            // Fly / Focus / Camera Movement
-            if (isCameraAction) {
-                var curCenter = map.getCenter();
-                var curZoom = map.getZoom();
-                var targetPlace = detectedPlace || (currentTarget ? currentTarget : {
-                    name: "Mevcut Konum",
-                    lat: curCenter.lat,
-                    lon: curCenter.lng,
-                    zoom: curZoom
+            // 1. COMP SETUP
+            if (act.action === "comp_setup") {
+                var w = parseInt(act.width, 10) || 1920;
+                var h = parseInt(act.height, 10) || 1080;
+                var dur = parseFloat(act.duration) || parseFloat(document.getElementById("cmResizeDuration").value) || 15.0;
+                var stComp = addStepLog("⏳", "Kompozisyon " + w + "×" + h + " formatına ayarlanıyor...");
+                await new Promise(function (res) {
+                    callHost("resizeMapcomp", { compName: curName, width: w, height: h, fps: 30, duration: dur, recenterRig: true }, function (r) {
+                        if (r && r.ok) {
+                            executedCount++;
+                            refreshActiveCompDetails();
+                            stComp.className = "gl-chat-step success";
+                            stComp.innerHTML = '<span class="step-icon">✓</span> Kompozisyon ' + w + '×' + h + ' (' + dur + 's) olarak ayarlandı.';
+                        }
+                        res();
+                    });
                 });
-
-                var targetZoom = targetPlace.zoom || 5.8;
-                if (clLower.indexOf("şehir") !== -1 || clLower.indexOf("başkent") !== -1 || clLower.indexOf("city") !== -1) {
-                    targetZoom = Math.max(targetZoom, 10.5);
-                }
-
-                var zOff = getPreviewToCompZoomOffset();
-                if (isFromSpace && timelineTime === 0.0) {
-                    // DUAL KEYFRAME: High-Orbit Continental Establishing Shot (Z: 3.2) -> Cinematic Descent into Target (Z: 5.8 - 11.0)
-                    var spaceStartZoom = 3.2;
-                    var stepSpace1 = addStepLog("⏳", "1. Aşama: Yüksek yörünge / uzay açısı keyframe'i ekleniyor (0.0s, Zoom " + spaceStartZoom + ")...");
-                    map.setView([targetPlace.lat, targetPlace.lon], spaceStartZoom);
-                    document.getElementById("inpViewLat").value = targetPlace.lat.toFixed(4);
-                    document.getElementById("inpViewLon").value = targetPlace.lon.toFixed(4);
-                    document.getElementById("inpViewZoom").value = spaceStartZoom + "";
-
-                    await new Promise(function (resolve) {
-                        callHost("setMapcompViewKeyframe", {
-                            compName: curName,
-                            setKeyframe: true,
-                            clearOldKeyframes: (c === 0),
-                            centerLat: targetPlace.lat,
-                            centerLon: targetPlace.lon,
-                            lat: targetPlace.lat,
-                            lon: targetPlace.lon,
-                            zoom: Math.min(18.5, spaceStartZoom + zOff),
-                            pitch: 20,
-                            bearing: 0,
-                            time: 0.0
-                        }, function () {
-                            stepSpace1.className = "gl-chat-step success";
-                            stepSpace1.innerHTML = '<span class="step-icon">✓</span> <strong>0.0s:</strong> Yüksek yörünge açılış keyframe\'i eklendi (Z: ' + spaceStartZoom + ', 20° Tilt)';
-                            resolve();
-                        });
-                    });
-
-                    // Keyframe 2: Descent down to Country / City
-                    var stepSpace2 = addStepLog("⏳", "2. Aşama: " + targetPlace.name + " konumuna sinematik iniş keyframe'i ekleniyor (3.5s, Zoom " + targetZoom.toFixed(1) + ")...");
-                    map.flyTo([targetPlace.lat, targetPlace.lon], targetZoom, { duration: 1.5 });
-                    document.getElementById("inpViewZoom").value = targetZoom.toFixed(1);
-
-                    await new Promise(function (resolve) {
-                        callHost("setMapcompViewKeyframe", {
-                            compName: curName,
-                            setKeyframe: true,
-                            centerLat: targetPlace.lat,
-                            centerLon: targetPlace.lon,
-                            lat: targetPlace.lat,
-                            lon: targetPlace.lon,
-                            zoom: Math.min(18.5, targetZoom + zOff),
-                            pitch: 35,
-                            bearing: 0,
-                            time: 3.5
-                        }, function () {
-                            stepSpace2.className = "gl-chat-step success";
-                            stepSpace2.innerHTML = '<span class="step-icon">✓</span> <strong>3.5s:</strong> ' + targetPlace.name + ' iniş keyframe\'i eklendi (Z: ' + targetZoom.toFixed(1) + ', 35° 3D Tilt) [F9 Akıcı Ease]';
-                            resolve();
-                        });
-                    });
-                    timelineTime = 3.5;
-
-                } else if (isZoomIn && timelineTime === 0.0 && clauses.length === 1) {
-                    // DUAL KEYFRAME: Standard Zoom In (Wide Establishing Shot -> Close Target)
-                    var startWideZoom = Math.max(2.8, targetZoom - 2.8);
-                    var stepZoom1 = addStepLog("⏳", "1. Aşama: " + targetPlace.name + " geniş açı başlangıç keyframe'i (0.0s, Zoom " + startWideZoom.toFixed(1) + ")...");
-
-                    await new Promise(function (resolve) {
-                        callHost("setMapcompViewKeyframe", {
-                            compName: curName,
-                            setKeyframe: true,
-                            clearOldKeyframes: (c === 0),
-                            centerLat: targetPlace.lat,
-                            centerLon: targetPlace.lon,
-                            lat: targetPlace.lat,
-                            lon: targetPlace.lon,
-                            zoom: Math.min(18.5, startWideZoom + zOff),
-                            pitch: 15,
-                            bearing: 0,
-                            time: 0.0
-                        }, function () {
-                            stepZoom1.className = "gl-chat-step success";
-                            stepZoom1.innerHTML = '<span class="step-icon">✓</span> <strong>0.0s:</strong> Geniş açı başlangıç keyframe\'i eklendi (Z: ' + startWideZoom.toFixed(1) + ')';
-                            resolve();
-                        });
-                    });
-
-                    var stepZoom2 = addStepLog("⏳", "2. Aşama: " + targetPlace.name + " yakına uçuş keyframe'i (3.0s, Zoom " + targetZoom.toFixed(1) + ")...");
-                    map.flyTo([targetPlace.lat, targetPlace.lon], targetZoom, { duration: 1.2 });
-                    document.getElementById("inpViewZoom").value = targetZoom.toFixed(1);
-
-                    await new Promise(function (resolve) {
-                        callHost("setMapcompViewKeyframe", {
-                            compName: curName,
-                            setKeyframe: true,
-                            centerLat: targetPlace.lat,
-                            centerLon: targetPlace.lon,
-                            lat: targetPlace.lat,
-                            lon: targetPlace.lon,
-                            zoom: Math.min(18.5, targetZoom + zOff),
-                            pitch: 35,
-                            bearing: 0,
-                            time: 3.0
-                        }, function () {
-                            stepZoom2.className = "gl-chat-step success";
-                            stepZoom2.innerHTML = '<span class="step-icon">✓</span> <strong>3.0s:</strong> ' + targetPlace.name + ' yakınlaşma keyframe\'i eklendi (Z: ' + targetZoom.toFixed(1) + ') [F9 Akıcı Ease]';
-                            resolve();
-                        });
-                    });
-                    timelineTime = 3.0;
-
-                } else {
-                    // Single Keyframe along sequential timeline
-                    var zoomLevel = targetZoom;
-                    if (isZoomOut) {
-                        zoomLevel = Math.min(zoomLevel, Math.max(2.8, curZoom - 2.5));
-                    }
-
-                    var stepFly = addStepLog("⏳", targetPlace.name + " kamera hareketi (" + timelineTime.toFixed(1) + "s, Zoom " + zoomLevel.toFixed(1) + ")...");
-                    map.flyTo([targetPlace.lat, targetPlace.lon], zoomLevel, { duration: 1.2 });
-                    document.getElementById("inpViewLat").value = targetPlace.lat.toFixed(4);
-                    document.getElementById("inpViewLon").value = targetPlace.lon.toFixed(4);
-                    document.getElementById("inpViewZoom").value = zoomLevel.toFixed(1);
-
-                    await new Promise(function (resolve) {
-                        callHost("setMapcompViewKeyframe", {
-                            compName: curName,
-                            setKeyframe: true,
-                            centerLat: targetPlace.lat,
-                            centerLon: targetPlace.lon,
-                            lat: targetPlace.lat,
-                            lon: targetPlace.lon,
-                            zoom: Math.min(18.5, zoomLevel + zOff),
-                            pitch: (isZoomIn ? 35 : 20),
-                            bearing: 0,
-                            time: timelineTime
-                        }, function (res) {
-                            stepFly.className = "gl-chat-step success";
-                            stepFly.innerHTML = '<span class="step-icon">✓</span> ' + targetPlace.name + ' kamera keyframe\'i (◆ ' + timelineTime.toFixed(1) + 's, Z: ' + zoomLevel.toFixed(1) + ') eklendi [F9 Akıcı Ease]';
-                            resolve();
-                        });
-                    });
-                    timelineTime += 3.0;
-                }
             }
 
-            // Boundary
-            if (clLower.indexOf("sınır") !== -1 || clLower.indexOf("boundary") !== -1 || clLower.indexOf("poligon") !== -1) {
-                var bPlace = currentTarget;
-                var stepB = addStepLog("⏳", bPlace.name + " sınırları çiziliyor...");
-                var featToDraw = featureCollection.find(function (f) {
-                    return f.name.toLowerCase().indexOf(bPlace.name.toLowerCase()) !== -1;
-                });
-                if (featToDraw) {
-                    drawFeatureInAE(featToDraw);
-                    stepB.className = "gl-chat-step success";
-                    stepB.innerHTML = '<span class="step-icon">✓</span> ' + bPlace.name + ' sınırları animasyonlu Trim Path olarak çizildi!';
+            // 2. VISUAL STYLE RECIPE / IMAGERY
+            else if (act.action === "style_recipe") {
+                var recName = act.recipe;
+                if (recName === "satellite" || recName === "dark") {
+                    var provId = (recName === "satellite") ? "esri_sat" : "carto_dark";
+                    applySelectedMapStyle(provId);
+                    executedCount++;
+                    addStepLog("✓", "Harita altlığı <strong>" + (recName === "satellite" ? "Uydu" : "Karanlık") + "</strong> moduna geçirildi.", "success");
                 } else {
-                    // Check local clean coastlines DB first (zero sea spillage / accurate land boundaries)
-                    var cleanMatched = await new Promise(function (resolveClean) {
-                        getCleanCountry(bPlace.name, function (cData) {
-                            if (cData && cData.paths && cData.paths.length > 0) {
-                                var cleanCountryFeat = {
-                                    id: "copilot_clean_" + Date.now(),
-                                    name: cData.name + " (Temiz Kara Sınırı)",
-                                    type: "POLYGON",
-                                    lat: cData.lat || bPlace.lat,
-                                    lon: cData.lon || bPlace.lon,
-                                    zoom: bPlace.zoom || 5.5,
-                                    geojson: null,
-                                    polygons: cData.paths,
-                                    closed: true
-                                };
-                                featureCollection.unshift(cleanCountryFeat);
-                                drawFeatureInAE(cleanCountryFeat);
-                                stepB.className = "gl-chat-step success";
-                                stepB.innerHTML = '<span class="step-icon">✓</span> ' + cData.name + ' temiz kara kıyı sınırı (deniz hatasız) Shape Layer olarak çizildi!';
-                                resolveClean(true);
-                            } else {
-                                resolveClean(false);
-                            }
-                        });
-                    });
-
-                    if (!cleanMatched) {
-                        try {
-                            var nomUrl = "https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&limit=1&q=" + encodeURIComponent(bPlace.name);
-                            var nomRes = await fetch(nomUrl, { headers: { "Accept": "application/json" } });
-                            var nomData = await nomRes.json();
-                            if (nomData && nomData[0] && nomData[0].geojson) {
-                                var extracted = extractPathsFromGeoJSON(nomData[0].geojson);
-                                var newFeat = {
-                                    id: "copilot_" + Date.now(),
-                                    name: bPlace.name + " Sınırı",
-                                    type: extracted.closed ? "GEOJSON" : "LINE",
-                                    lat: bPlace.lat,
-                                    lon: bPlace.lon,
-                                    zoom: bPlace.zoom,
-                                    geojson: nomData[0],
-                                    polygons: extracted.paths,
-                                    closed: extracted.closed
-                                };
-                                featureCollection.unshift(newFeat);
-                                drawFeatureInAE(newFeat);
-                                stepB.className = "gl-chat-step success";
-                                stepB.innerHTML = '<span class="step-icon">✓</span> ' + bPlace.name + ' sınırları indirildi ve Shape Layer olarak çizildi!';
-                            }
-                        } catch (e) {}
+                    var chipEl = document.querySelector('.gl-recipe-chip[data-recipe="' + recName + '"]');
+                    if (chipEl) {
+                        chipEl.click();
+                        executedCount++;
+                        addStepLog("✓", "Görsel şablon uygulandı: <strong>" + recName + "</strong>", "success");
                     }
                 }
             }
 
-            // Label / Pin
-            if (clLower.indexOf("etiket") !== -1 || clLower.indexOf("pin") !== -1 || clLower.indexOf("işaret") !== -1 || clLower.indexOf("label") !== -1) {
-                var lPlace = currentTarget;
-                var stepL = addStepLog("⏳", lPlace.name + " 3D billboard etiketi ekleniyor...");
-                await new Promise(function (resolve) {
-                    var pinStyleWanted = (clLower.indexOf("klasik") !== -1 || clLower.indexOf("classic") !== -1) ? "location" : "radar";
+            // 3. ROUTE / HIGHWAY / FLIGHT SHAPE LAYER & ANIMATION (OSRM + ARC + STRAIGHT)
+            else if (act.action === "route") {
+                var rawStops = act.stops || [act.from, act.to].filter(Boolean);
+                var stRoute = addStepLog("⏳", "Otoyol / güzergah verisi çekiliyor...");
+                var resolvedStops = [];
+                for (var si = 0; si < rawStops.length; si++) {
+                    var pl = await resolveAnyPlaceDynamic(rawStops[si]);
+                    if (pl) {
+                        resolvedStops.push(pl);
+                        lastTargetLocation = pl;
+                    }
+                }
+
+                if (resolvedStops.length < 2) {
+                    if (stRoute) {
+                        stRoute.className = "gl-chat-step failed";
+                        stRoute.innerHTML = '<span class="step-icon">✕</span> Güzergah için en az 2 geçerli şehir/konum bulunamadı (' + escapeHtml(rawStops.join(" - ")) + ').';
+                    }
+                    continue;
+                }
+
+                var cleanNamesJoined = resolvedStops.map(function (s) { return s.name; }).join(" → ");
+                if (stRoute) {
+                    stRoute.innerHTML = '<span class="step-icon">⏳</span> <strong>' + escapeHtml(cleanNamesJoined) + '</strong> gerçek yol geometrisi alınıyor...';
+                }
+
+                // Determine auto mode by Haversine distance if needed
+                var pFirst = resolvedStops[0];
+                var pLast = resolvedStops[resolvedStops.length - 1];
+                var dLa = (pLast.lat - pFirst.lat) * Math.PI / 180;
+                var dLo = (pLast.lon - pFirst.lon) * Math.PI / 180;
+                var hA = Math.sin(dLa / 2) * Math.sin(dLa / 2) + Math.cos(pFirst.lat * Math.PI / 180) * Math.cos(pLast.lat * Math.PI / 180) * Math.sin(dLo / 2) * Math.sin(dLo / 2);
+                var approxKm = 6371 * 2 * Math.atan2(Math.sqrt(hA), Math.sqrt(1 - hA));
+
+                var effMode = act.mode || "driving";
+                if (effMode === "auto") {
+                    effMode = (approxKm > 2200) ? "flight" : "driving";
+                }
+
+                var routeCoords = [];
+                var distanceBadgeTxt = approxKm.toFixed(0) + " km";
+
+                if (effMode === "driving") {
+                    try {
+                        var osrmWaypoints = resolvedStops.map(function (s) { return s.lon + "," + s.lat; }).join(";");
+                        var osrmUrl = "https://router.project-osrm.org/route/v1/driving/" + osrmWaypoints + "?overview=full&geometries=geojson";
+                        var osrmResp = await fetch(osrmUrl);
+                        var osrmJson = await osrmResp.json();
+                        if (osrmJson && osrmJson.routes && osrmJson.routes.length) {
+                            routeCoords = osrmJson.routes[0].geometry.coordinates;
+                            distanceBadgeTxt = (osrmJson.routes[0].distance / 1000).toFixed(1) + " km OSRM Otoyol";
+                        }
+                    } catch (eOsrm) {}
+                }
+
+                if (!routeCoords.length) {
+                    if (effMode === "flight" || effMode === "driving") {
+                        var stepsArc = 36;
+                        var sLon = pLast.lon - pFirst.lon;
+                        var sLat = pLast.lat - pFirst.lat;
+                        var degD = Math.sqrt(sLon * sLon + sLat * sLat);
+                        var lift = (effMode === "flight") ? Math.min(18.0, degD * 0.22) : 0;
+                        for (var k = 0; k <= stepsArc; k++) {
+                            var tFrac = k / stepsArc;
+                            routeCoords.push([
+                                pFirst.lon + sLon * tFrac,
+                                pFirst.lat + sLat * tFrac + Math.sin(Math.PI * tFrac) * lift
+                            ]);
+                        }
+                        if (effMode === "flight") distanceBadgeTxt = approxKm.toFixed(0) + " km Uçuş";
+                    } else {
+                        routeCoords = resolvedStops.map(function (s) { return [s.lon, s.lat]; });
+                    }
+                }
+
+                // Curvature-preserving Douglas-Peucker simplification (~35m tolerance) so AE Shape Layer keeps every real highway bend!
+                var aeRouteCoords = (routeCoords.length > 900 && typeof simplifyRingRDP === "function")
+                    ? simplifyRingRDP(routeCoords, 0.00035)
+                    : routeCoords;
+
+                // Draw route on Leaflet preview; only re-fit Leaflet bounds if the route isn't already visible in the viewport!
+                var rColor = act.color || "#38bdf8";
+                if (previewRouteLayer && map) map.removeLayer(previewRouteLayer);
+                var latLngs = routeCoords.map(function (c) { return [c[1], c[0]]; });
+                previewRouteLayer = L.polyline(latLngs, { color: rColor, weight: 4 }).addTo(map);
+                var routeBounds = previewRouteLayer.getBounds();
+                if (map && (!map.getBounds().intersects(routeBounds) || plan.length > 1)) {
+                    map.fitBounds(routeBounds, { padding: [36, 36], animate: false });
+                }
+
+                // Sync route tab UI inputs too so user can tweak if desired
+                document.getElementById("routeStartInput").value = pFirst.name;
+                document.getElementById("routeEndInput").value = pLast.name;
+                document.getElementById("routeModeSelect").value = (effMode === "driving" || effMode === "flight") ? effMode : "direct";
+                document.getElementById("routeStrokeColor").value = rColor;
+
+                var corridorCenter = routeBounds.getCenter();
+                var zOffRoute = getPreviewToCompZoomOffset();
+                var shouldAnimTrim = (act.animateTrim !== false);
+
+                // In multi-scene storyboards where explicit scene time was requested, keyframe camera onto corridor
+                if (!act.cameraFollow && plan.length > 1 && act.time !== undefined) {
+                    var estZ = map ? map.getBoundsZoom(routeBounds, false, L.point(48, 48)) : 6.5;
+                    await new Promise(function (resCam) {
+                        callHost("setMapcompViewKeyframe", {
+                            compName: curName,
+                            setKeyframe: true,
+                            centerLat: corridorCenter.lat,
+                            centerLon: corridorCenter.lng,
+                            lat: corridorCenter.lat,
+                            lon: corridorCenter.lng,
+                            zoom: Math.min(18.5, Math.max(2.8, estZ + zOffRoute)),
+                            pitch: 32,
+                            bearing: 0,
+                            time: act.time || 0
+                        }, resCam);
+                    });
+                }
+
+                // Draw Route Shape Layer directly onto MAP_WORLD_ANCHOR Null in After Effects!
+                var routeTitle = resolvedStops.map(function (s) { return s.name; }).join("_");
+                var rDur = parseFloat(act.duration) || 4.0;
+                await new Promise(function (resDraw) {
+                    var rPayload = getMapcompSettings();
+                    rPayload.compName = curName;
+                    rPayload.routeName = routeTitle;
+                    rPayload.coordinates = aeRouteCoords;
+                    rPayload.maxVertices = 1200;
+                    rPayload.routeMode = effMode;
+                    rPayload.strokeColor = rColor;
+                    rPayload.strokeWidth = 6;
+                    rPayload.duration = rDur;
+                    rPayload.dashed = !!act.dashed;
+                    rPayload.animateTrim = shouldAnimTrim;
+                    rPayload.addHeadMarker = shouldAnimTrim;
+                    rPayload.headStyle = "arrow";
+                    rPayload.cameraFollowRoute = !!act.cameraFollow;
+                    rPayload.corridorLat = corridorCenter.lat;
+                    rPayload.corridorLon = corridorCenter.lng;
+                    rPayload.corridorZoom = (map ? map.getBoundsZoom(routeBounds, false, L.point(48, 48)) : 6.5) + zOffRoute;
+                    rPayload.advancePlayheadToEnd = (shouldAnimTrim && plan.length === 1);
+                    callHost("drawAnimatedRoute", rPayload, resDraw);
+                });
+
+                // Add start & end city pins ONLY when requested / animated route mode
+                if (act.addPins === true) {
+                    for (var epIdx = 0; epIdx < resolvedStops.length; epIdx++) {
+                        if (epIdx !== 0 && epIdx !== resolvedStops.length - 1) continue;
+                        var stp = resolvedStops[epIdx];
+                        await new Promise(function (resPin) {
+                            callHost("addGeoPinLabel", {
+                                compName: curName,
+                                title: stp.name,
+                                subtitle: "",
+                                style: "radar",
+                                color: rColor,
+                                fontSize: 28,
+                                lat: stp.lat,
+                                lon: stp.lon,
+                                autoCounterScale: true,
+                                counterRotate: true
+                            }, resPin);
+                        });
+                    }
+                }
+
+                pushUniqueFeature({
+                    id: "copilot_route_" + Date.now(),
+                    name: "Otoyol: " + cleanNamesJoined,
+                    type: "ROUTE",
+                    lat: corridorCenter.lat,
+                    lon: corridorCenter.lng,
+                    zoom: 7,
+                    polygons: [aeRouteCoords],
+                    closed: false
+                });
+
+                executedCount++;
+                if (stRoute) {
+                    stRoute.className = "gl-chat-step success";
+                    stRoute.innerHTML = shouldAnimTrim
+                        ? ('<span class="step-icon">✓</span> <strong>' + escapeHtml(cleanNamesJoined) + '</strong> hareketli rota çizildi (' + distanceBadgeTxt + ', ' + aeRouteCoords.length + ' nokta, ' + rDur.toFixed(1) + 's Trim + Ok Takibi)')
+                        : ('<span class="step-icon">✓</span> <strong>' + escapeHtml(cleanNamesJoined) + '</strong> gerçek yol Shape Layer\'ı <code>MAP_WORLD_ANCHOR</code> üzerine çizildi (' + distanceBadgeTxt + ', ' + aeRouteCoords.length + ' nokta)');
+                }
+            }
+
+            // 3B. NAMED OSM ROAD / BRIDGE / TUNNEL SHAPE LAYER
+            else if (act.action === "named_road") {
+                var stRd = addStepLog("⏳", "<strong>" + escapeHtml(act.query) + "</strong> OpenStreetMap vektör hattı indiriliyor...");
+                try {
+                    var rdNomUrl = "https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&limit=6&q=" + encodeURIComponent(act.query);
+                    var rdRes = await fetch(rdNomUrl, { headers: { "Accept": "application/json", "Accept-Language": "tr,en" } });
+                    var rdItems = await rdRes.json();
+                    var allLines = [];
+                    var rdLabel = act.query;
+                    for (var ri = 0; ri < (rdItems || []).length; ri++) {
+                        if (rdItems[ri].geojson) {
+                            var ex = extractPathsFromGeoJSON(rdItems[ri].geojson);
+                            if (ex.paths && ex.paths.length && !ex.closed) {
+                                allLines = allLines.concat(ex.paths);
+                                rdLabel = (rdItems[ri].name || rdItems[ri].display_name.split(",")[0] || act.query).trim();
+                            }
+                        }
+                    }
+                    if (allLines.length > 0) {
+                        var rdFeat = {
+                            id: "osm_road_" + Date.now(),
+                            name: rdLabel,
+                            type: "HIGHWAY",
+                            lat: parseFloat(rdItems[0].lat) || 41.0,
+                            lon: parseFloat(rdItems[0].lon) || 29.0,
+                            zoom: 10,
+                            polygons: allLines,
+                            closed: false
+                        };
+                        pushUniqueFeature(rdFeat);
+                        document.getElementById("borderStrokeColor").value = act.color || "#38bdf8";
+                        document.getElementById("borderAnimateTrim").checked = !!act.animateTrim;
+                        drawFeatureInAE(rdFeat, act.color || "#38bdf8");
+                        executedCount++;
+                        if (stRd) {
+                            stRd.className = "gl-chat-step success";
+                            stRd.innerHTML = '<span class="step-icon">✓</span> <strong>' + escapeHtml(rdLabel) + '</strong> (' + allLines.length + ' parça) Shape Layer olarak çizildi!';
+                        }
+                    } else if (stRd) {
+                        stRd.className = "gl-chat-step failed";
+                        stRd.innerHTML = '<span class="step-icon">✕</span> "' + escapeHtml(act.query) + '" için vektör yol hattı bulunamadı.';
+                    }
+                } catch (eRd) {
+                    if (stRd) {
+                        stRd.className = "gl-chat-step failed";
+                        stRd.innerHTML = '<span class="step-icon">✕</span> Yol verisi hatası: ' + escapeHtml(eRd.message);
+                    }
+                }
+            }
+
+            // 4. CAMERA KEYFRAME / FLY-TO
+            else if (act.action === "camera_keyframe") {
+                var camPl = await resolveAnyPlaceDynamic(act.place);
+                if (!camPl) {
+                    addStepLog("✕", "Konum bulunamadı: " + escapeHtml(act.place), "failed");
+                    continue;
+                }
+                lastTargetLocation = camPl;
+                var zOffCam = getPreviewToCompZoomOffset();
+                var targetZ = act.zoom || camPl.zoom || 7.5;
+                var tSec = parseFloat(act.time) || 0.0;
+
+                if (act.dualZoomIn) {
+                    var wideZ = Math.max(3.2, targetZ - 2.8);
+                    await new Promise(function (r1) {
+                        callHost("setMapcompViewKeyframe", {
+                            compName: curName, setKeyframe: true, clearOldKeyframes: true,
+                            centerLat: camPl.lat, centerLon: camPl.lon, lat: camPl.lat, lon: camPl.lon,
+                            zoom: Math.min(18.5, wideZ + zOffCam), pitch: 18, bearing: 0, time: 0.0
+                        }, r1);
+                    });
+                    map.flyTo([camPl.lat, camPl.lon], targetZ, { duration: 1.1 });
+                    await new Promise(function (r2) {
+                        callHost("setMapcompViewKeyframe", {
+                            compName: curName, setKeyframe: true,
+                            centerLat: camPl.lat, centerLon: camPl.lon, lat: camPl.lat, lon: camPl.lon,
+                            zoom: Math.min(18.5, targetZ + zOffCam), pitch: act.pitch || 35, bearing: act.bearing || 0, time: 3.0
+                        }, r2);
+                    });
+                    executedCount++;
+                    addStepLog("✓", "<strong>" + escapeHtml(camPl.name) + "</strong> sinematik yaklaşma eklendi (0.0s → 3.0s, Z: " + targetZ.toFixed(1) + ")", "success");
+                } else {
+                    map.flyTo([camPl.lat, camPl.lon], targetZ, { duration: 1.0 });
+                    await new Promise(function (r3) {
+                        callHost("setMapcompViewKeyframe", {
+                            compName: curName, setKeyframe: true,
+                            centerLat: camPl.lat, centerLon: camPl.lon, lat: camPl.lat, lon: camPl.lon,
+                            zoom: Math.min(18.5, targetZ + zOffCam), pitch: act.pitch || 32, bearing: act.bearing || 0, time: tSec
+                        }, r3);
+                    });
+                    executedCount++;
+                    addStepLog("✓", "<strong>" + escapeHtml(camPl.name) + "</strong> kamera keyframe'i eklendi (◆ " + tSec.toFixed(1) + "s, Z: " + targetZ.toFixed(1) + ")", "success");
+                }
+            }
+
+            // 5. BOUNDARY POLYGON (CLEAN LAND COASTLINE)
+            else if (act.action === "boundary") {
+                var bName = act.place || (lastTargetLocation && lastTargetLocation.name);
+                if (!bName) continue;
+                var stBnd = addStepLog("⏳", "<strong>" + escapeHtml(bName) + "</strong> kara sınırı hazırlanıyor...");
+
+                if (act.color) document.getElementById("borderFillColor").value = act.color;
+                if (act.strokeColor) document.getElementById("borderStrokeColor").value = act.strokeColor;
+                if (act.fillOpacity !== undefined) document.getElementById("borderFillOpacity").value = String(act.fillOpacity);
+                if (act.duration) document.getElementById("borderAnimDuration").value = String(act.duration);
+
+                var drewCountry = await new Promise(function (resClean) {
+                    getCleanCountry(bName, function (cData) {
+                        if (cData && cData.paths && cData.paths.length > 0) {
+                            var cFeat = {
+                                id: "copilot_clean_" + Date.now(),
+                                name: cData.name + " (Kara Sınırı)",
+                                type: "POLYGON",
+                                lat: cData.lat || 0, lon: cData.lon || 0, zoom: 5.8,
+                                polygons: cData.paths, closed: true
+                            };
+                            pushUniqueFeature(cFeat);
+                            drawFeatureInAE(cFeat, act.color);
+                            resClean(cFeat);
+                        } else {
+                            resClean(null);
+                        }
+                    });
+                });
+
+                if (drewCountry) {
+                    executedCount++;
+                    stBnd.className = "gl-chat-step success";
+                    stBnd.innerHTML = '<span class="step-icon">✓</span> <strong>' + escapeHtml(drewCountry.name) + '</strong> Shape Layer olarak çizildi!';
+                } else {
+                    try {
+                        var nomUrl = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&polygon_geojson=1&limit=4&q=" + encodeURIComponent(bName);
+                        var nomRes = await fetch(nomUrl, { headers: { "Accept": "application/json", "Accept-Language": "tr,en" } });
+                        var nomData = await nomRes.json();
+                        if (nomData && nomData.length) {
+                            var bestNom = nomData[0];
+                            for (var nbi = 0; nbi < nomData.length; nbi++) {
+                                if (nomData[nbi].geojson && (nomData[nbi].geojson.type === "Polygon" || nomData[nbi].geojson.type === "MultiPolygon")) {
+                                    bestNom = nomData[nbi];
+                                    break;
+                                }
+                            }
+                            await new Promise(function (resFeat) {
+                                resolveNominatimItemToFeature(bestNom, function (newFeat) {
+                                    if (newFeat && newFeat.polygons && newFeat.polygons.length > 0) {
+                                        pushUniqueFeature(newFeat);
+                                        selectFeature(newFeat.id, false);
+                                        drawFeatureInAE(newFeat, act.color);
+                                        executedCount++;
+                                        stBnd.className = "gl-chat-step success";
+                                        stBnd.innerHTML = '<span class="step-icon">✓</span> <strong>' + escapeHtml(newFeat.name) + '</strong> (' + newFeat.polygons.length + ' kara halkası) Shape Layer olarak çizildi!';
+                                    } else {
+                                        stBnd.className = "gl-chat-step failed";
+                                        stBnd.innerHTML = '<span class="step-icon">✕</span> ' + escapeHtml(bName) + ' için poligon sınırı bulunamadı.';
+                                    }
+                                    resFeat();
+                                });
+                            });
+                        }
+                    } catch (eBnd) {
+                        stBnd.className = "gl-chat-step failed";
+                        stBnd.innerHTML = '<span class="step-icon">✕</span> Sınır indirme hatası: ' + escapeHtml(eBnd.message);
+                    }
+                }
+            }
+
+            // 6. PIN / LABEL TEMPLATE
+            else if (act.action === "pin") {
+                var pTarget = await resolveAnyPlaceDynamic(act.place || (lastTargetLocation && lastTargetLocation.name));
+                if (!pTarget) continue;
+                lastTargetLocation = pTarget;
+                await new Promise(function (resP) {
                     callHost("addGeoPinLabel", {
                         compName: curName,
-                        title: lPlace.name,
-                        subtitle: lPlace.lat.toFixed(2) + "° N, " + lPlace.lon.toFixed(2) + "° E",
-                        style: pinStyleWanted,
-                        color: pinStyleWanted === "location" ? "#ef4444" : "#38bdf8",
-                        fontSize: 32,
-                        lat: lPlace.lat,
-                        lon: lPlace.lon,
+                        title: act.title || pTarget.name,
+                        subtitle: act.subtitle !== undefined ? act.subtitle : (pTarget.lat.toFixed(2) + "° N, " + pTarget.lon.toFixed(2) + "° E"),
+                        style: act.style || "radar",
+                        color: act.color || "#38bdf8",
+                        fontSize: 30,
+                        lat: pTarget.lat,
+                        lon: pTarget.lon,
                         autoCounterScale: true,
                         counterRotate: true
-                    }, function () {
-                        stepL.className = "gl-chat-step success";
-                        stepL.innerHTML = '<span class="step-icon">✓</span> ' + lPlace.name + ' dinamik pin etiketi sahneye eklendi!';
-                        resolve();
-                    });
+                    }, resP);
                 });
+                executedCount++;
+                addStepLog("✓", "<strong>" + escapeHtml(act.title || pTarget.name) + "</strong> pin etiketi eklendi (" + (act.style || "radar") + ")", "success");
             }
 
-            // Ease
-            if (clLower.indexOf("animasyon") !== -1 || clLower.indexOf("ease") !== -1 || clLower.indexOf("yumuşat") !== -1 || clLower.indexOf("f9") !== -1) {
-                var stepE2 = addStepLog("⏳", "Sinematik F9 yumuşatma uygulanıyor...");
-                await new Promise(function (resolve) {
-                    callHost("applyCinematicEaseToMapcomp", { compName: curName, influence: 75 }, function () {
-                        stepE2.className = "gl-chat-step success";
-                        stepE2.innerHTML = '<span class="step-icon">✓</span> Tüm keyframe geçişleri sinematik Ease eğrisiyle pürüzsüzleştirildi!';
-                        resolve();
-                    });
-                });
+            // 7. HUD HELPERS
+            else if (act.action === "hud") {
+                var sHud = getMapcompSettings();
+                if (act.kind === "locator") callHost("createLocatorInsetMap", sHud);
+                else if (act.kind === "scale_compass") callHost("createScaleBarAndCompass", sHud);
+                else if (act.kind === "atmosphere_dof") callHost("applyMapAtmosphereAndDOF", sHud);
+                else if (act.kind === "watermask") callHost("createWatermaskLayer", sHud);
+                executedCount++;
+                addStepLog("✓", "Harita yardımcı katmanı eklendi: <strong>" + escapeHtml(act.kind) + "</strong>", "success");
+            }
+
+            // 8. EASE & FINALIZE
+            else if (act.action === "ease") {
+                await new Promise(function (rE) { callHost("applyCinematicEaseToMapcomp", { compName: curName, influence: 75 }, rE); });
+                executedCount++;
+                addStepLog("✓", "Tüm kamera keyframe geçişleri F9 Sinematik Ease ile yumuşatıldı.", "success");
+            }
+            else if (act.action === "finalize") {
+                finalizeMapcompTiles(!!act.singleFrame);
+                executedCount++;
+                addStepLog("✓", "Yüksek çözünürlüklü harita karoları işleniyor (Finalize)...", "success");
             }
         }
 
-        addStepLog("✦", "<strong>Tüm işlemler tamamlandı!</strong> After Effects kompozisyonunuz hazır.", "success");
-        setStatus("GeoCopilot: Tüm adımlar After Effects sahnenize işlendi!");
+        if (typeof window.syncPreviewFromAE === "function") {
+            window.syncPreviewFromAE(true);
+        }
+
+        if (executedCount > 0) {
+            addStepLog("✦", "<strong>" + executedCount + " işlem After Effects sahnesine uygulandı!</strong> Aşağıdan harita karolarını tek tıkla işleyebilirsiniz:", "success");
+            appendCopilotQuickActionBar(botBubbleRow);
+            setStatus("GeoCopilot: " + executedCount + " adım After Effects sahnesine işlendi!");
+        } else {
+            addStepLog("⚠️", "İşlem tamamlanamadı — lütfen şehir/ülke adını kontrol edin.", "failed");
+        }
     }
 
     document.addEventListener("DOMContentLoaded", function () {
