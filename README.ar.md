@@ -80,4 +80,13 @@
 
 هذا المشروع مرخص تحت **رخصة MIT** مفتوحة المصدر ([LICENSE](./LICENSE)). يمكنك استخدامه وتعديله وتوزيعه بحرية في المشاريع الشخصية والتجارية.
 
+---
+
+## 🔌 التوافق مع بروتوكول MCP (Model Context Protocol)
+
+يتضمن **GeoMotion Pro** خادم **MCP مدمج** (`com.opengeolayers.cep/mcp-server/index.js`) وجسر اتصال محلي (`127.0.0.1:47321`) متوافق مع **Antigravity وClaude Desktop وCursor** وسير عمل **After Effects / Premiere Pro MCP**.
+
+- **11 أداة MCP مباشرة:** `geomotion_get_status`، `geomotion_create_mapcomp`، `geomotion_set_camera`، `geomotion_draw_route`، `geomotion_draw_boundary`، `geomotion_add_pin`، `geomotion_finalize_map`، `geomotion_apply_style_recipe`، `geomotion_resize_mapcomp`، `geomotion_run_copilot`، `geomotion_undo`.
+- **نسخ الإعداد بنقرة واحدة:** من **Settings ← About ← 📋 MCP Config Kopyala** داخل الإضافة.
+
 </div>

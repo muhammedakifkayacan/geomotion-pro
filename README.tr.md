@@ -74,6 +74,27 @@ Hazır kurulum paketleri [`dist/`](./dist) klasöründe ve [**Releases Sayfasın
 
 ---
 
+## 🔌 MCP (Model Context Protocol) Uyumluluğu
+
+**GeoMotion Pro**, yerleşik **MCP Sunucusu** (`com.opengeolayers.cep/mcp-server/index.js`) ve canlı CEP köprüsü (`127.0.0.1:47321`) ile **Antigravity, Claude Desktop, Cursor** gibi AI ajanlarıyla ve mevcut **After Effects / Premiere Pro MCP** iş akışlarınızla tam uyumludur.
+
+- **Sıfır Harici Bağımlılık:** Saf Node.js (`stdio` JSON-RPC 2.0) ile çalışır, ek paket kurulumu gerektirmez.
+- **11 Canlı MCP Aracı:** `geomotion_get_status`, `geomotion_create_mapcomp`, `geomotion_set_camera`, `geomotion_draw_route`, `geomotion_draw_boundary`, `geomotion_add_pin`, `geomotion_finalize_map`, `geomotion_apply_style_recipe`, `geomotion_resize_mapcomp`, `geomotion_run_copilot`, `geomotion_undo`.
+- **1-Tık Config:** Eklenti içinde **Ayar → Hakkında → 📋 MCP Config Kopyala** butonundan doğrudan kopyalayabilirsiniz:
+
+```json
+{
+  "mcpServers": {
+    "geomotion-pro": {
+      "command": "node",
+      "args": ["/Library/Application Support/Adobe/CEP/extensions/com.geomotion.cep/mcp-server/index.js"]
+    }
+  }
+}
+```
+
+---
+
 ## 🛠️ Kaynak Koddan Derleme (Geliştiriciler İçin)
 
 Tüm `.dmg`, `.exe`, `.zip` ve `.zxp` kurulum paketlerini tek komutla derlemek için:

@@ -1095,7 +1095,7 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
     <!-- Footer Status Bar -->
     <footer class="gl-status-footer">
         <span id="toastStatusMsg">Hazır — Haritayı kaydırın/yakınlaştırın ve [◆ Keyframe] veya [Finalize] butonuna tıklayın.</span>
-        <span class="gl-footer-right" id="lblFooterVer">v3.0.4</span>
+        <span class="gl-footer-right" id="lblFooterVer">v3.0.5</span>
     </footer>
 
     <!-- ===================================================================
@@ -1415,7 +1415,7 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
                         <div>
                             <h4>GeoMotion Pro</h4>
                             <p class="gl-about-tagline">Adobe After Effects için Açık Kaynak Harita &amp; Hareketli Grafik Motoru</p>
-                            <span class="gl-about-ver-badge">Yüklü Sürüm: <strong id="lblInstalledVer">v3.0.4</strong></span>
+                            <span class="gl-about-ver-badge">Yüklü Sürüm: <strong id="lblInstalledVer">v3.0.5</strong></span>
                         </div>
                     </div>
 
@@ -1449,6 +1449,15 @@ Antalya, 36.8969, 30.7133, 2688004, #f43f5e</textarea>
                                 <button id="btnInstallUpdateNow" class="gl-update-action-btn">⚡ Tek Tıkla Canlı Güncelle (Hot Update)</button>
                                 <button id="btnDownloadInstallerPkg" class="gl-btn-secondary">📥 İndir (.dmg / .exe)</button>
                             </div>
+                        </div>
+
+                        <div class="gl-field" style="margin-top:12px; padding-top:10px; border-top:1px solid rgba(148,163,184,0.16);">
+                            <label>🔌 MCP Sunucusu &amp; AI Köprüsü (Antigravity / Claude / Cursor)</label>
+                            <div class="gl-input-btn-row" style="align-items:center; justify-content:space-between;">
+                                <span id="lblMcpBridgeStatus" style="font-size:11px; color:#94a3b8;">⏳ MCP Köprüsü başlatılıyor...</span>
+                                <button type="button" id="btnCopyMcpConfig" class="gl-btn-secondary">📋 MCP Config Kopyala</button>
+                            </div>
+                            <small class="gl-hint-text">After Effects ve Premiere MCP kurulumunuzun yanına bu JSON bloğunu ekleyerek AI ajanlarının doğrudan GeoMotion Pro'yu kontrol etmesini sağlayabilirsiniz.</small>
                         </div>
                     </div>
                 </div>

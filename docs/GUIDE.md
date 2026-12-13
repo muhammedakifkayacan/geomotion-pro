@@ -71,3 +71,11 @@ In **Feature Browser**, click **`+ GeoJSON / GPX / CSV`** to import:
 Open the **Copilot AI** tab and try prompts in English or Turkish:
 - *"Create a 9:16 Reels comp, zoom from Europe to Istanbul at 3s, and draw Turkey's borders."*
 - *"İstanbul'dan Ankara'ya kara yolu rotası çiz ve kamerayı takip ettir."*
+
+---
+
+### 🔌 MCP (Model Context Protocol) Compatibility
+GeoMotion Pro works alongside **After Effects & Premiere Pro MCP** workflows:
+1. Keep **`Window > Extensions > GeoMotion Pro`** open in After Effects (the local RPC bridge starts automatically on `127.0.0.1:47321`).
+2. Click **Settings → About → 📋 MCP Config Kopyala** in the panel and paste the JSON block into your MCP client (`Antigravity`, `Claude Desktop`, `Cursor`).
+3. Your AI agent can directly invoke `geomotion_draw_route`, `geomotion_draw_boundary`, `geomotion_add_pin`, `geomotion_finalize_map`, `geomotion_resize_mapcomp`, and `geomotion_run_copilot`.

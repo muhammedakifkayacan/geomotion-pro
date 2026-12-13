@@ -70,3 +70,11 @@ OpenStreetMap (Nominatim), kıyı ülke ve illerde (ör. Hatay, İstanbul) varsa
 **Copilot AI** sekmesini açıp Türkçe veya İngilizce yazabilirsiniz:
 - *"9:16 Reels kompozisyonu kur, Avrupa'dan İstanbul'a 3 saniyede yaklaş ve Türkiye sınırını çiz."*
 - *"İstanbul'dan Ankara'ya kara yolu rotası çiz ve kamerayı takip ettir."*
+
+---
+
+### 🔌 MCP (Model Context Protocol) ile Harici AI Kontrolü
+GeoMotion Pro, **After Effects ve Premiere Pro MCP** iş akışlarıyla uyumludur:
+1. After Effects'te **`Window > Extensions > GeoMotion Pro`** panelini açık bırakın (köprü otomatik `127.0.0.1:47321` portunu dinler).
+2. Paneldeki **Ayar → Hakkında → 📋 MCP Config Kopyala** butonuna tıklayıp MCP istemcinize (`Antigravity`, `Claude Desktop`, `Cursor`) yapıştırın.
+3. AI ajanınız artık doğrudan `geomotion_draw_route`, `geomotion_draw_boundary`, `geomotion_add_pin`, `geomotion_finalize_map`, `geomotion_resize_mapcomp` ve `geomotion_run_copilot` araçlarını çağırabilir.

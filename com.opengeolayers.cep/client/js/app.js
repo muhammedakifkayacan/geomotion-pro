@@ -2700,7 +2700,7 @@
     // =========================================================================
     // GEOUPDATER: AUTOMATIC & ON-DEMAND GITHUB UPDATE ENGINE
     // =========================================================================
-    var CURRENT_VERSION = "3.0.4";
+    var CURRENT_VERSION = "3.0.5";
     var GeoUpdater = {
         currentVersion: CURRENT_VERSION,
         defaultRepo: "muhammedakifkayacan/geomotion-pro",
@@ -7677,6 +7677,457 @@
         }
     }
 
+    // =========================================================================
+    // 9. LOCAL MCP HTTP/RPC BRIDGE SERVER (127.0.0.1:47321)
+    // =========================================================================
+    var mcpBridgePort = 47321;
+    var mcpBridgeServer = null;
+
+    function callHostAsync(fnName, payloadObj) {
+        return new Promise(function (resolve) {
+            callHost(fnName, payloadObj || {}, function (res) {
+                resolve(res || { ok: true });
+            });
+        });
+    }
+
+    async function resolveMcpPlaceOrCoord(placeStr, latVal, lonVal) {
+        if (latVal !== undefined && lonVal !== undefined && !isNaN(parseFloat(latVal)) && !isNaN(parseFloat(lonVal))) {
+            return {
+                name: placeStr || (parseFloat(latVal).toFixed(4) + ", " + parseFloat(lonVal).toFixed(4)),
+                lat: parseFloat(latVal),
+                lon: parseFloat(lonVal),
+                zoom: 8.5
+            };
+        }
+        if (!placeStr) return null;
+        var s = String(placeStr).trim();
+        var mCoord = s.match(/^([-+]?\d{1,2}(?:\.\d+)?)[,\s]+([-+]?\d{1,3}(?:\.\d+)?)$/);
+        if (mCoord) {
+            return { name: s, lat: parseFloat(mCoord[1]), lon: parseFloat(mCoord[2]), zoom: 11.0 };
+        }
+        return await resolveAnyPlaceDynamic(s);
+    }
+
+    async function handleMcpRpcAction(action, params) {
+        params = params || {};
+        var curName = params.compName || (document.getElementById("compNameInput") && document.getElementById("compNameInput").value) || "Mapcomp 1";
+
+        if (action === "get_status" || action === "ping") {
+            var hostInfo = await callHostAsync("getHostStatus", {});
+            var center = map && map.getCenter ? map.getCenter() : { lat: 39.9255, lng: 32.8663 };
+            return {
+                ok: true,
+                bridgePort: mcpBridgePort,
+                pluginVersion: CURRENT_VERSION,
+                ae: hostInfo,
+                mapView: {
+                    lat: center.lat,
+                    lon: center.lng,
+                    zoom: map && map.getZoom ? map.getZoom() : 6.0,
+                    pitch: parseFloat((document.getElementById("inpViewPitch") && document.getElementById("inpViewPitch").value) || "35"),
+                    bearing: parseFloat((document.getElementById("inpViewBearing") && document.getElementById("inpViewBearing").value) || "0"),
+                    style: selectedModalStyleId || "esri_sat",
+                    hasMapTilerKey: !!(maptilerApiKey && maptilerApiKey.length > 4)
+                }
+            };
+        }
+
+        if (action === "create_mapcomp") {
+            if (params.style) applySelectedMapStyle(params.style);
+            var resolved = await resolveMcpPlaceOrCoord(params.place, params.lat, params.lon);
+            var settings = getMapcompSettings();
+            if (params.compName) settings.compName = params.compName;
+            if (params.width) settings.width = parseInt(params.width, 10);
+            if (params.height) settings.height = parseInt(params.height, 10);
+            if (params.fps) settings.fps = parseFloat(params.fps);
+            if (params.duration) settings.duration = parseFloat(params.duration);
+            if (resolved) {
+                settings.centerLat = resolved.lat;
+                settings.centerLon = resolved.lon;
+                settings.lat = resolved.lat;
+                settings.lon = resolved.lon;
+                if (!params.zoom && resolved.zoom) settings.zoom = resolved.zoom;
+            }
+            if (params.zoom) settings.zoom = parseFloat(params.zoom);
+            if (params.pitch !== undefined) settings.pitch = parseFloat(params.pitch);
+            if (params.bearing !== undefined) settings.bearing = parseFloat(params.bearing);
+
+            if (map) {
+                map.setView([settings.centerLat, settings.centerLon], Math.max(2.5, settings.zoom - getPreviewToCompZoomOffset()));
+            }
+            var resCreate = await callHostAsync("createMapcomp", settings);
+            refreshActiveCompDetails();
+            return resCreate;
+        }
+
+        if (action === "set_camera") {
+            var camTarget = await resolveMcpPlaceOrCoord(params.place, params.lat, params.lon);
+            var settingsCam = getMapcompSettings();
+            settingsCam.compName = curName;
+            settingsCam.setKeyframe = (params.setKeyframe !== false);
+            settingsCam.clearOldKeyframes = !!params.clearOldKeyframes;
+            if (camTarget) {
+                settingsCam.centerLat = camTarget.lat;
+                settingsCam.centerLon = camTarget.lon;
+                settingsCam.lat = camTarget.lat;
+                settingsCam.lon = camTarget.lon;
+                if (params.zoom === undefined && camTarget.zoom) {
+                    settingsCam.zoom = Math.min(18.5, camTarget.zoom + getPreviewToCompZoomOffset());
+                }
+            }
+            if (params.zoom !== undefined) settingsCam.zoom = parseFloat(params.zoom);
+            if (params.pitch !== undefined) settingsCam.pitch = parseFloat(params.pitch);
+            if (params.bearing !== undefined) settingsCam.bearing = parseFloat(params.bearing);
+            if (params.time !== undefined) settingsCam.time = parseFloat(params.time);
+
+            if (map && camTarget) {
+                map.flyTo([camTarget.lat, camTarget.lon], Math.max(2.5, settingsCam.zoom - getPreviewToCompZoomOffset()), { duration: 0.9 });
+            }
+            return await callHostAsync("setMapcompViewKeyframe", settingsCam);
+        }
+
+        if (action === "draw_route") {
+            var rawStops = (Array.isArray(params.stops) && params.stops.length >= 2)
+                ? params.stops
+                : [params.from, params.to].filter(Boolean);
+            if (rawStops.length < 2) {
+                return { ok: false, error: "En az 2 durak (stops veya from/to) belirtilmelidir." };
+            }
+            var resolvedStops = [];
+            for (var si = 0; si < rawStops.length; si++) {
+                var st = await resolveMcpPlaceOrCoord(rawStops[si]);
+                if (st) resolvedStops.push(st);
+            }
+            if (resolvedStops.length < 2) {
+                return { ok: false, error: "Durak konumları çözümlenemedi: " + rawStops.join(", ") };
+            }
+
+            var mode = params.mode || "driving";
+            var coords = [];
+            var distSummary = "";
+            if (mode === "driving") {
+                try {
+                    var wpStr = resolvedStops.map(function (s) { return s.lon + "," + s.lat; }).join(";");
+                    var osrmResp = await fetch("https://router.project-osrm.org/route/v1/driving/" + wpStr + "?overview=full&geometries=geojson");
+                    var osrmJson = await osrmResp.json();
+                    if (osrmJson && osrmJson.routes && osrmJson.routes.length) {
+                        coords = osrmJson.routes[0].geometry.coordinates;
+                        distSummary = (osrmJson.routes[0].distance / 1000).toFixed(1) + " km OSRM";
+                    }
+                } catch (eOsrm) {}
+            }
+            if (!coords.length) {
+                if (mode === "flight") {
+                    for (var li = 0; li < resolvedStops.length - 1; li++) {
+                        var a = resolvedStops[li], b = resolvedStops[li + 1];
+                        var sLon = b.lon - a.lon, sLat = b.lat - a.lat;
+                        var lift = Math.min(18.0, Math.sqrt(sLon * sLon + sLat * sLat) * 0.22);
+                        for (var k = (li === 0 ? 0 : 1); k <= 36; k++) {
+                            var t = k / 36;
+                            coords.push([a.lon + sLon * t, a.lat + sLat * t + Math.sin(Math.PI * t) * lift]);
+                        }
+                    }
+                } else {
+                    coords = resolvedStops.map(function (s) { return [s.lon, s.lat]; });
+                }
+            }
+
+            var aeCoords = (coords.length > 900 && typeof simplifyRingRDP === "function")
+                ? simplifyRingRDP(coords, 0.00035)
+                : coords;
+            var rColor = params.color || "#f43f5e";
+            if (previewRouteLayer && map) map.removeLayer(previewRouteLayer);
+            if (map) {
+                previewRouteLayer = L.polyline(aeCoords.map(function (c) { return [c[1], c[0]]; }), { color: rColor, weight: 4 }).addTo(map);
+                map.fitBounds(previewRouteLayer.getBounds(), { padding: [36, 36], animate: false });
+            }
+
+            var rPayload = getMapcompSettings();
+            rPayload.compName = curName;
+            rPayload.routeName = resolvedStops.map(function (s) { return s.name; }).join("_");
+            rPayload.coordinates = aeCoords;
+            rPayload.maxVertices = 1200;
+            rPayload.routeMode = mode;
+            rPayload.strokeColor = rColor;
+            rPayload.strokeWidth = parseFloat(params.strokeWidth) || 6;
+            rPayload.duration = parseFloat(params.duration) || 4.0;
+            rPayload.dashed = !!params.dashed;
+            rPayload.animateTrim = (params.animateTrim !== false);
+            rPayload.addHeadMarker = (params.animateTrim !== false) && (params.addHeadMarker !== false);
+            rPayload.headStyle = params.headStyle || "arrow";
+            rPayload.cameraFollowRoute = !!params.cameraFollow;
+            if (map) {
+                var rBounds = previewRouteLayer.getBounds();
+                var rCenter = rBounds.getCenter();
+                rPayload.corridorLat = rCenter.lat;
+                rPayload.corridorLon = rCenter.lng;
+                rPayload.corridorZoom = map.getBoundsZoom(rBounds, false, L.point(48, 48)) + getPreviewToCompZoomOffset();
+            }
+
+            var drawRes = await callHostAsync("drawAnimatedRoute", rPayload);
+            if (params.addPins !== false) {
+                var endIndices = [0, resolvedStops.length - 1];
+                for (var ei = 0; ei < endIndices.length; ei++) {
+                    var ep = resolvedStops[endIndices[ei]];
+                    await callHostAsync("addGeoPinLabel", {
+                        compName: curName,
+                        title: ep.name,
+                        subtitle: "",
+                        style: "radar",
+                        color: rColor,
+                        fontSize: 28,
+                        lat: ep.lat,
+                        lon: ep.lon,
+                        autoCounterScale: true,
+                        counterRotate: true
+                    });
+                }
+            }
+            return {
+                ok: drawRes.ok !== false,
+                routeName: rPayload.routeName,
+                distance: distSummary || undefined,
+                vertices: aeCoords.length,
+                message: drawRes.message || ("Rota çizildi: " + rPayload.routeName)
+            };
+        }
+
+        if (action === "draw_boundary") {
+            var bPlace = params.place;
+            if (!bPlace) return { ok: false, error: "place parametresi gereklidir." };
+            if (params.fillColor) document.getElementById("borderFillColor").value = params.fillColor;
+            if (params.strokeColor) document.getElementById("borderStrokeColor").value = params.strokeColor;
+            if (params.strokeWidth !== undefined) document.getElementById("borderStrokeWidth").value = String(params.strokeWidth);
+            if (params.fillOpacity !== undefined) document.getElementById("borderFillOpacity").value = String(params.fillOpacity);
+            if (params.animDuration !== undefined) document.getElementById("borderAnimDuration").value = String(params.animDuration);
+            document.getElementById("borderAnimateTrim").checked = (params.animateTrim !== false);
+            document.getElementById("borderDashedStroke").checked = !!params.dashed;
+            var seaChk = document.getElementById("chkIncludeSea");
+            if (seaChk) seaChk.checked = !!params.includeSea;
+
+            var feat = await new Promise(function (resolveFeat) {
+                getCleanCountry(bPlace, function (cData) {
+                    if (cData && cData.paths && cData.paths.length) {
+                        resolveFeat({
+                            id: "mcp_clean_" + Date.now(),
+                            name: cData.name + " (Kara Sınırı)",
+                            type: "POLYGON",
+                            lat: cData.lat || 0, lon: cData.lon || 0, zoom: 5.8,
+                            polygons: cData.paths, closed: true
+                        });
+                        return;
+                    }
+                    var nomUrl = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&polygon_geojson=1&limit=4&q=" + encodeURIComponent(bPlace);
+                    fetch(nomUrl, { headers: { "Accept": "application/json", "Accept-Language": "tr,en" } })
+                        .then(function (r) { return r.json(); })
+                        .then(function (arr) {
+                            if (!arr || !arr.length) { resolveFeat(null); return; }
+                            var best = arr[0];
+                            for (var i = 0; i < arr.length; i++) {
+                                if (arr[i].geojson && (arr[i].geojson.type === "Polygon" || arr[i].geojson.type === "MultiPolygon")) {
+                                    best = arr[i];
+                                    break;
+                                }
+                            }
+                            resolveNominatimItemToFeature(best, function (f) { resolveFeat(f); });
+                        })
+                        .catch(function () { resolveFeat(null); });
+                });
+            });
+
+            if (!feat || !feat.polygons || !feat.polygons.length) {
+                return { ok: false, error: "'" + bPlace + "' için poligon sınırı bulunamadı." };
+            }
+            pushUniqueFeature(feat);
+            selectFeature(feat.id, false);
+            drawFeatureInAE(feat, params.fillColor);
+            return {
+                ok: true,
+                name: feat.name,
+                rings: feat.polygons.length,
+                message: feat.name + " (" + feat.polygons.length + " halka) Shape Layer olarak çizildi."
+            };
+        }
+
+        if (action === "add_pin") {
+            var pinLoc = await resolveMcpPlaceOrCoord(params.place, params.lat, params.lon);
+            if (!pinLoc) return { ok: false, error: "Pin konumu bulunamadı." };
+            return await callHostAsync("addGeoPinLabel", {
+                compName: curName,
+                title: params.title || pinLoc.name,
+                subtitle: params.subtitle !== undefined ? params.subtitle : "",
+                style: params.style || "radar",
+                color: params.color || "#38bdf8",
+                fontSize: parseInt(params.fontSize, 10) || 30,
+                lat: pinLoc.lat,
+                lon: pinLoc.lon,
+                autoCounterScale: true,
+                counterRotate: true
+            });
+        }
+
+        if (action === "finalize_map") {
+            if (params.mapStyle) applySelectedMapStyle(params.mapStyle);
+            finalizeMapcompTiles(!!params.singleFrame);
+            return {
+                ok: true,
+                singleFrame: !!params.singleFrame,
+                message: (params.singleFrame ? "1-Kare " : "Tam ") + "harita karoları işleniyor (Finalize başlatıldı)."
+            };
+        }
+
+        if (action === "apply_style_recipe") {
+            var chipEl = document.querySelector('.gl-recipe-chip[data-recipe="' + (params.recipe || "vox_doc") + '"]');
+            if (!chipEl) return { ok: false, error: "Bilinmeyen şablon: " + params.recipe };
+            chipEl.click();
+            return { ok: true, recipe: params.recipe, message: "Görsel şablon uygulandı: " + params.recipe };
+        }
+
+        if (action === "resize_mapcomp") {
+            var w = parseInt(params.width, 10) || 1920;
+            var h = parseInt(params.height, 10) || 1080;
+            var dur = parseFloat(params.duration) || parseFloat((document.getElementById("cmResizeDuration") && document.getElementById("cmResizeDuration").value) || "15");
+            var resResize = await callHostAsync("resizeMapcomp", {
+                compName: curName, width: w, height: h, fps: 30, duration: dur, recenterRig: (params.recenterRig !== false)
+            });
+            refreshActiveCompDetails();
+            return resResize;
+        }
+
+        if (action === "run_copilot") {
+            if (!params.prompt) return { ok: false, error: "prompt parametresi gereklidir." };
+            await executeCopilotIntent(params.prompt);
+            return { ok: true, message: "GeoCopilot komutu çalıştırıldı: " + params.prompt };
+        }
+
+        if (action === "undo") {
+            return await callHostAsync("undoLastGeoAction", {});
+        }
+
+        return { ok: false, error: "Bilinmeyen MCP aksiyonu: " + action };
+    }
+
+    function startMcpBridgeServer() {
+        if (typeof window.require !== "function") return;
+        var http, fs, path, os;
+        try {
+            http = window.require("http");
+            fs = window.require("fs");
+            path = window.require("path");
+            os = window.require("os");
+        } catch (eReq) {
+            return;
+        }
+
+        var port = parseInt(localStorage.getItem("geomotion_mcp_port") || "47321", 10) || 47321;
+        mcpBridgePort = port;
+        var statusEl = document.getElementById("lblMcpBridgeStatus");
+
+        try {
+            mcpBridgeServer = http.createServer(function (req, res) {
+                res.setHeader("Content-Type", "application/json; charset=utf-8");
+                if (req.method === "GET" && req.url === "/health") {
+                    res.end(JSON.stringify({ ok: true, name: "GeoMotion Pro Bridge", version: CURRENT_VERSION, port: port }));
+                    return;
+                }
+                if (req.method === "POST" && req.url === "/rpc") {
+                    var body = "";
+                    req.on("data", function (chunk) { body += chunk; });
+                    req.on("end", function () {
+                        var payload = {};
+                        try { payload = JSON.parse(body || "{}"); } catch (eJson) {
+                            res.statusCode = 400;
+                            res.end(JSON.stringify({ ok: false, error: "Invalid JSON body" }));
+                            return;
+                        }
+                        handleMcpRpcAction(payload.action, payload.params || {})
+                            .then(function (out) {
+                                res.end(JSON.stringify(out || { ok: true }));
+                            })
+                            .catch(function (err) {
+                                res.statusCode = 500;
+                                res.end(JSON.stringify({ ok: false, error: err && err.message ? err.message : String(err) }));
+                            });
+                    });
+                    return;
+                }
+                res.statusCode = 404;
+                res.end(JSON.stringify({ ok: false, error: "Not found" }));
+            });
+
+            mcpBridgeServer.on("error", function (err) {
+                if (statusEl) {
+                    statusEl.textContent = "⚠️ Port " + port + " meşgul (" + (err.code || err.message) + ")";
+                    statusEl.style.color = "#fbbf24";
+                }
+            });
+
+            mcpBridgeServer.listen(port, "127.0.0.1", function () {
+                try {
+                    var discFile = path.join(os.homedir(), ".geomotion_mcp_bridge.json");
+                    fs.writeFileSync(discFile, JSON.stringify({
+                        port: port,
+                        pid: process.pid,
+                        version: CURRENT_VERSION,
+                        startedAt: new Date().toISOString()
+                    }, null, 2), "utf8");
+                } catch (eDisc) {}
+                if (statusEl) {
+                    statusEl.textContent = "🟢 MCP Köprüsü Aktif (127.0.0.1:" + port + ")";
+                    statusEl.style.color = "#34d399";
+                }
+            });
+
+            window.addEventListener("beforeunload", function () {
+                try { if (mcpBridgeServer) mcpBridgeServer.close(); } catch (e) {}
+            });
+        } catch (eSrv) {}
+    }
+
+    function bindMcpConfigCopyButton() {
+        var btn = document.getElementById("btnCopyMcpConfig");
+        if (!btn) return;
+        btn.addEventListener("click", function () {
+            var mcpEntryPath = "/Library/Application Support/Adobe/CEP/extensions/com.geomotion.cep/mcp-server/index.js";
+            if (typeof window.require === "function") {
+                try {
+                    var pathMod = window.require("path");
+                    var osMod = window.require("os");
+                    var fsMod = window.require("fs");
+                    var userPath = pathMod.join(osMod.homedir(), "Library/Application Support/Adobe/CEP/extensions/com.geomotion.cep/mcp-server/index.js");
+                    if (fsMod.existsSync(userPath)) {
+                        mcpEntryPath = userPath;
+                    } else if (typeof __dirname === "string") {
+                        var relPath = pathMod.resolve(__dirname, "..", "mcp-server", "index.js");
+                        if (fsMod.existsSync(relPath)) mcpEntryPath = relPath;
+                    }
+                } catch (eP) {}
+            }
+            var snippet = JSON.stringify({
+                mcpServers: {
+                    "geomotion-pro": {
+                        command: "node",
+                        args: [mcpEntryPath]
+                    }
+                }
+            }, null, 2);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(snippet).then(function () {
+                    setStatus("📋 GeoMotion Pro MCP config panoya kopyalandı!");
+                });
+            } else {
+                var ta = document.createElement("textarea");
+                ta.value = snippet;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+                setStatus("📋 GeoMotion Pro MCP config panoya kopyalandı!");
+            }
+        });
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
         var verStr = "v" + (GeoUpdater.currentVersion || "3.0.1");
         var verAbout = document.getElementById("lblInstalledVer");
@@ -7695,6 +8146,8 @@
         seedInitialFeatureCollection();
         bindEvents();
         bindCopilotEvents();
+        bindMcpConfigCopyButton();
+        startMcpBridgeServer();
         renderMapStyleGallery("all");
         updateActiveMapStylePillLabel();
 

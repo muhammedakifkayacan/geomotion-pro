@@ -85,6 +85,26 @@ python3 installers/build_installers.py
 
 ---
 
+## 🔌 MCP (Model Context Protocol) Compatibility
+
+**GeoMotion Pro** includes a zero-dependency **MCP Server** (`com.opengeolayers.cep/mcp-server/index.js`) and a live CEP HTTP/RPC bridge (`127.0.0.1:47321`), making it compatible with **Antigravity, Claude Desktop, Cursor**, and your **After Effects / Premiere Pro MCP** workflows.
+
+- **11 Live MCP Tools:** `geomotion_get_status`, `geomotion_create_mapcomp`, `geomotion_set_camera`, `geomotion_draw_route`, `geomotion_draw_boundary`, `geomotion_add_pin`, `geomotion_finalize_map`, `geomotion_apply_style_recipe`, `geomotion_resize_mapcomp`, `geomotion_run_copilot`, `geomotion_undo`.
+- **1-Click Setup:** Open **Settings → About → 📋 MCP Config Kopyala** inside the panel, or add to your MCP config:
+
+```json
+{
+  "mcpServers": {
+    "geomotion-pro": {
+      "command": "node",
+      "args": ["/Library/Application Support/Adobe/CEP/extensions/com.geomotion.cep/mcp-server/index.js"]
+    }
+  }
+}
+```
+
+---
+
 ## 📂 Project Structure
 
 ```text

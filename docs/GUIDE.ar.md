@@ -74,4 +74,11 @@
 - *"Create a 9:16 Reels comp, zoom from Europe to Istanbul at 3s, and draw Turkey's borders."*
 - *"İstanbul'dan Ankara'ya kara yolu rotası çiz ve kamerayı takip ettir."*
 
+---
+
+### 🔌 التوافق مع بروتوكول MCP (After Effects / Premiere MCP)
+1. افتح لوحة **GeoMotion Pro** داخل After Effects (يبدأ الجسر المحلي تلقائياً على المنفذ `127.0.0.1:47321`).
+2. من **Settings ← About ← 📋 MCP Config Kopyala** انسخ إعداد JSON وأضفه إلى عميل MCP (`Antigravity` أو `Claude` أو `Cursor`).
+3. يمكن لوكيل الذكاء الاصطناعي استدعاء أدوات مثل `geomotion_draw_route` و `geomotion_draw_boundary` و `geomotion_add_pin` و `geomotion_finalize_map` مباشرة.
+
 </div>
